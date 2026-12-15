@@ -2,7 +2,13 @@
   'use strict';
   const D = window.FH_DATA, FH = window.FH;
   let LANG = 'ja';
-  try { const q = new URLSearchParams(location.search).get('lang'); LANG = q === 'en' || q === 'ja' ? q : (localStorage.getItem('fithouse.lang') || ((navigator.language || '').startsWith('ja') ? 'ja' : 'en')); } catch (e) { /* default ja */ }
+  {   // ?lang= first, then the saved choice, then the browser language (each step on its own, so a blocked storage does not reset it)
+    let q = null, saved = null;
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) { /* ignore */ }
+    try { saved = localStorage.getItem('fithouse.lang'); } catch (e) { /* storage blocked */ }
+    const nav = (navigator.language || 'ja').toLowerCase().startsWith('ja') ? 'ja' : 'en';
+    LANG = q === 'en' || q === 'ja' ? q : saved === 'en' || saved === 'ja' ? saved : nav;
+  }
   const T = (ja, en) => LANG === 'en' ? en : ja;
   D.dynPrecomputed = D.dynPrecomputed || ['760_120'];
   const $ = id => document.getElementById(id);
@@ -1456,7 +1462,7 @@
   };
   const blockEdgeMat = new THREE.LineBasicMaterial({ color: 0x5f5a66, transparent: true, opacity: 0.45 });
   const activeEdgeMat = new THREE.LineBasicMaterial({ color: 0x171717, transparent: true, opacity: 0.9 });
-  const ghostMat = new THREE.MeshBasicMaterial({ color: 0x171717, transparent: true, opacity: 0.15, depthWrite: false });
+  const ghostMat = new THREE.MeshBasicMaterial({ color: 0x8e9bb0, transparent: true, opacity: 0.3, depthWrite: false });   // still checking: light neutral, never black
   const k3 = c => c.join(',');
   let boxGeo = null, boxEdges = null;
   function blockGeo() {
@@ -1619,6 +1625,7 @@
     return { body: custom.pendingNew ? -1 : body, hitBody: body, add: [cell[0] + dn[0], cell[1] + dn[1], cell[2] + dn[2]], normal: dn, remove: cell };
   }
   // hover preview: the ghost lights blue/red according to whether the shape AFTER placing could be panelled
+  const ghostEdgeMat = new THREE.LineBasicMaterial({ color: 0x5f6b80, transparent: true, opacity: 0.6, depthWrite: false });
   const ghostMats = { ok: new THREE.MeshBasicMaterial({ color: 0x4f86e8, transparent: true, opacity: 0.45, depthWrite: false }),
     ng: new THREE.MeshBasicMaterial({ color: 0xeb4721, transparent: true, opacity: 0.45, depthWrite: false }),
     remove: new THREE.MeshBasicMaterial({ color: 0xeb4721, transparent: true, opacity: 0.55, depthWrite: false }),
@@ -1638,7 +1645,7 @@
   function pumpHover(plan) {
     if (hoverCtx !== plan) return;
     const st = planStatus(plan);
-    if (ghostMesh) { const m = ghostMats[st] || ghostMat; ghostMesh.children.forEach(c => { c.material = m; }); }
+    if (ghostMesh) { const m = ghostMats[st] || ghostMat; ghostMesh.children.forEach(c => { if (c.isMesh) c.material = m; }); }
     if (st !== 'checking') return;
     const c = checkCache.get(plan.after.key);
     requestHover(plan.after.key, keyCubes(plan.after.key), () => pumpHover(plan), !!(c && c.relaxPending));
@@ -1665,17 +1672,49 @@
       finally { hoverBusy = false; }
     }, 90);
   }
+  // the placement preview is drawn as one box (the brush is always a box): separate cubes stacked their see-through faces
+  // into dark patches; anything else is drawn as its outer faces only
+  function addGhostCells(cells, off, mat) {
+    if (!cells.length) return;
+    const mn = [0, 1, 2].map(k => Math.min(...cells.map(c => c[k]))), mx = [0, 1, 2].map(k => Math.max(...cells.map(c => c[k])));
+    const ex = [0, 1, 2].map(k => mx[k] - mn[k] + 1), set = new Set(cells.map(k3)), s = state.panel.a / 1000;
+    let g;
+    if (ex[0] * ex[1] * ex[2] === set.size) g = new THREE.BoxGeometry(ex[0] * s, ex[2] * s, ex[1] * s);
+    else {
+      const pos = [], c0 = cubeToDisp(mn, off);
+      for (const c of cells) for (let ax = 0; ax < 3; ax++) for (const sg of [-1, 1]) {
+        const nb = c.slice(); nb[ax] += sg; if (set.has(k3(nb))) continue;
+        const p = cubeToDisp(c, off).map((v, i) => v - c0[i]), d = [0, 0, 0], u = [0, 0, 0], w = [0, 0, 0];
+        // display axes: x -> x, y(cell) -> -z, z(cell) -> y
+        const DA = [[1, 0, 0], [0, 0, -1], [0, 1, 0]], a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+        for (let i = 0; i < 3; i++) { d[i] = DA[ax][i] * sg * s / 2; u[i] = DA[a1][i] * s / 2; w[i] = DA[a2][i] * s / 2; }
+        const q = (su, sw) => [0, 1, 2].map(i => p[i] + d[i] + su * u[i] + sw * w[i]);
+        const A = q(-1, -1), B = q(1, -1), C = q(1, 1), D = q(-1, 1);
+        if (sg > 0) pos.push(...A, ...B, ...C, ...A, ...C, ...D); else pos.push(...A, ...C, ...B, ...A, ...D, ...C);   // face outwards
+      }
+      g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const m = new THREE.Mesh(g, mat); m.position.set(...c0); m.userData.ownGeo = true; m.renderOrder = 5; ghostMesh.add(m); return;
+    }
+    const m = new THREE.Mesh(g, mat), p0 = cubeToDisp(mn, off), p1 = cubeToDisp(mx, off);
+    m.position.set((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2); m.userData.ownGeo = true; m.renderOrder = 5;
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), ghostEdgeMat));
+    ghostMesh.add(m);
+  }
+  function clearGhost() {
+    ghostMesh.traverse(o => { if (o !== ghostMesh && o.geometry && (o.userData.ownGeo || o.isLineSegments)) o.geometry.dispose(); });
+    ghostMesh.clear();
+  }
   function updateGhost(e) {
     if (state.mode !== 'create' || custom.tiled) { if (ghostMesh) ghostMesh.visible = false; return; }
     const pk = pickBlock(e);
     if (!ghostMesh) { ghostMesh = new THREE.Group(); assemblyGroup.add(ghostMesh); }
-    ghostMesh.clear(); if (!pk) return;
+    clearGhost(); if (!pk) return;
     if (altHeld || e.altKey) {
       if (!pk.remove) return;
       const b = custom.bodies[pk.hitBody], off = b.off;
       const remCells = brushCells(pk.remove, pk.normal.map(x => -x)).filter(c => b.cubes.has(k3(c)));
       if (!remCells.length) return;
-      for (const c of remCells) { const m = new THREE.Mesh(blockGeo(), ghostMats.remove); m.position.set(...cubeToDisp(c, off)); ghostMesh.add(m); }
+      addGhostCells(remCells, off, ghostMats.remove);
       ghostMesh.visible = true;
       return;
     }
@@ -1683,7 +1722,7 @@
     const plan = hoverPlan(pk), sameSpot = hoverCtx && hoverCtx.after.key === plan.after.key;
     if (!sameSpot) hoverCtx = plan;
     const mat = ghostMats[planStatus(hoverCtx)];
-    for (const c of plan.cells) { const m = new THREE.Mesh(blockGeo(), mat); m.position.set(...cubeToDisp(c, off)); ghostMesh.add(m); }
+    addGhostCells(plan.cells, off, mat);
     ghostMesh.visible = true;
     if (!sameSpot) pumpHover(hoverCtx);
   }
@@ -2286,7 +2325,8 @@
     updateBrushLabels(); updateSaveBtn(); updateTileBtn(); closeHelp();
     { const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`; }
     if (state.mode === 'gallery') { leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery'); stageHint.textContent = T('ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大', 'Drag to orbit · Shift+drag to pan · scroll to zoom'); buildGallery(); if (current && current.sel) { const f = Store.get(current.sel.owner, current.sel.id); if (f) current.title = formTitle(f); } }
-    else { leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.textContent = T(`${state.panel.a}mm 格子`, `${state.panel.a} mm grid`); stageHint.textContent = T('クリックで積む · 右クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click to remove · drag to orbit · Shift+drag to pan'); refreshCreateStatus(); }
+    else { if (current && !custom.name && /^(オリジナル形状|Custom form)$/.test(current.title || '')) current.title = T('オリジナル形状', 'Custom form');
+      leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.textContent = T(`${state.panel.a}mm 格子`, `${state.panel.a} mm grid`); stageHint.textContent = T('クリックで積む · 右クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click to remove · drag to orbit · Shift+drag to pan'); refreshCreateStatus(); }
     if (!panelPop.hidden) showPanelInfo();
     drawChart(); quakeStatusText(); updateUI();
   }
@@ -2297,7 +2337,8 @@
   try { const p = JSON.parse(localStorage.getItem('fithouse.panel') || 'null'); if (p && p.a > p.t * 1.2 && p.t >= 20 && p.t <= 400) { state.panel = p; metric = FH.Metric(p.a, p.t); } } catch (e) { /* default */ }
   { const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`; }
   initThree();
-  if (LANG !== 'ja') { window.FH_I18N.apply(LANG); langBtn.textContent = '日本語'; snapBtn.textContent = snapLabel(); addBodyBtn.textContent = addBodyLabel(); updateBrushLabels(); }
+  // always bring the fixed page text in line with LANG (it may have been left in the other language)
+  window.FH_I18N.apply(LANG); langBtn.textContent = LANG === 'en' ? '日本語' : 'EN'; snapBtn.textContent = snapLabel(); addBodyBtn.textContent = addBodyLabel(); updateBrushLabels();
   let pendingHash = safeHash();
   Store.onChange(() => {
     if (state.mode !== 'gallery') { updateSaveBtn(); return; }

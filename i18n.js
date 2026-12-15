@@ -133,17 +133,24 @@
     '解析の進み具合': 'Analysis progress',
     '入力する揺れについて': 'About the ground motion',
   };
+  // English -> Japanese as well, so the page can be switched either way whatever language its text is in now
+  // (e.g. when the page text was left in English but the app restarted in Japanese)
+  const JA = {}; Object.keys(EN).forEach(k => { if (!(EN[k] in JA)) JA[EN[k]] = k; });
   const textNodes = [];
   function collect() {
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = w.nextNode())) {
       if (n.parentElement && n.parentElement.closest('script, style, #helpBody, #galleryList')) continue;
-      const k = n.nodeValue.trim();
-      if (EN[k]) textNodes.push({ n, ja: n.nodeValue, en: n.nodeValue.replace(k, EN[k]) });
+      const k = n.nodeValue.trim(); if (!k) continue;
+      if (EN[k]) textNodes.push({ n, ja: k, en: EN[k] });
+      else if (JA[k]) textNodes.push({ n, ja: JA[k], en: k });
     }
     document.querySelectorAll('[title], [aria-label], [placeholder]').forEach(el => {
-      ['title', 'aria-label', 'placeholder'].forEach(a => { const v = el.getAttribute(a); if (v && EN[v.trim()]) textNodes.push({ el, a, ja: v, en: EN[v.trim()] }); });
+      ['title', 'aria-label', 'placeholder'].forEach(a => {
+        const v = (el.getAttribute(a) || '').trim(); if (!v) return;
+        if (EN[v]) textNodes.push({ el, a, ja: v, en: EN[v] }); else if (JA[v]) textNodes.push({ el, a, ja: JA[v], en: v });
+      });
     });
   }
   let ready = false;
@@ -151,8 +158,10 @@
     if (!ready) { collect(); ready = true; }
     for (const t of textNodes) {
       const v = lang === 'en' ? t.en : t.ja;
-      if (t.n) { if (t.n.nodeValue.trim() === (lang === 'en' ? t.ja : t.en).trim()) t.n.nodeValue = v; }
-      else t.el.setAttribute(t.a, v);
+      if (t.n) {
+        const cur = t.n.nodeValue, k = cur.trim();
+        if (k === t.ja || k === t.en) t.n.nodeValue = cur.replace(k, v);      // keep surrounding spaces; leave text the app has since replaced
+      } else t.el.setAttribute(t.a, v);
     }
     document.documentElement.lang = lang;
     document.title = lang === 'en' ? 'FitHouse Structural Simulator' : 'FitHouse 構造シミュレーター';

@@ -911,6 +911,8 @@
   .help-pop { position: fixed; z-index: 40; width: 380px; max-width: calc(100vw - 24px); max-height: min(70vh, 560px); overflow-y: auto; background: var(--bg-card); border-radius: var(--radius-card); box-shadow: 0 18px 40px rgba(23, 23, 23, 0.18), 0 0 0 1px rgba(23, 23, 23, 0.06); padding: 16px 18px 14px; font-size: 13px; line-height: 1.65; color: var(--ink-primary); }
   .help-pop[hidden] { display: none; }
   .help-pop h3 { font-size: 14px; margin: 0 24px 6px 0; }
+  .help-pop h3:not(:first-child) { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border-light); }
+  .help-pop .help-now { font-weight: 700; margin: 0 24px 10px 0; }
   .help-pop h4 { font-size: 12px; margin: 12px 0 4px; color: var(--ink-caption); }
   .help-pop p { margin: 0 0 8px; }
   .help-pop ul { margin: 0 0 8px; padding-left: 18px; }
@@ -1226,7 +1228,7 @@
     <!-- Right Panel: Earthquake simulation -->
     <aside class="panel">
       <div class="panel-head">
-        <h2 class="panel-title">地震で揺らす <button class="help-btn" data-help="model" aria-label="計算の方法と根拠">?</button></h2>
+        <h2 class="panel-title">地震シミュレーション <button class="help-btn" data-help="model" aria-label="計算の方法と根拠">?</button></h2>
         <span class="verdict-badge" id="verdictBadge">—</span>
       </div>
 
@@ -1262,7 +1264,7 @@
         </div>
         <!-- intensity: one table both picks the intensity and shows its result (pick the chosen one again to clear the colours) -->
         <div class="slider-group">
-          <div class="slider-head"><span class="slider-name">揺れの強さ（震度）と結果 <button class="help-btn" data-help="shindo" aria-label="震度について">?</button> <button class="help-btn" data-help="records" aria-label="入力する揺れについて">?</button> <button class="help-btn" data-help="grades" aria-label="判定の基準">?</button></span><span class="slider-val" id="shindoInfo">—</span></div>
+          <span id="shindoInfo" hidden></span>
           <div class="grade-table" id="gradeTable"></div>
           <div class="chip-row shindo-row" id="shindoChips" hidden></div>
         </div>
@@ -1272,7 +1274,7 @@
             <circle cx="12" cy="12" r="9"/>
             <polyline points="13 7 9 13 13 13 11 17"/>
           </svg>
-          <span id="shakeBtnText">地震シミュレーション</span>
+          <span id="shakeBtnText">シミュレーション再生</span>
         </button>
 
         <div class="quake-player" id="quakePlayer" hidden>

@@ -56,7 +56,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // long notes: the first sentence stays visible as the heading, the rest opens with a “詳しく / Details” toggle
   function noteBox(el) {
-    let text = '';
+    let text = el.textContent;                          // the placeholder in the page counts as the current text, so '' clears it
     if (!el.textContent.trim()) el.hidden = true;      // an empty note takes no space
     const render = () => {
       const t = text || '', ja = /[。]/.test(t);
@@ -1552,7 +1552,7 @@
   });
 
   // ------------------------------------------------------------------ create mode (blocks on the lattice, several bodies)
-  const custom = { id: null, owner: null, bodies: [], active: 0, history: [], future: [], pendingNew: false, tiled: null, removed: [], removeMode: false };
+  const custom = { id: null, owner: null, bodies: [], active: 0, history: [], future: [], pendingNew: false, tiled: null, removed: [], retake: [], removeMode: false };
   // block colours by tiling check: blue = panels can close it, red = they cannot, wood = still checking
   const STATUS_COL = { ok: 0x4f86e8, ng: 0xeb4721, overlap: 0xf2c230, checking: 0xd8b98f, unknown: 0xb9b4bf };
   const blockMats = {};
@@ -1669,10 +1669,12 @@
   function pushHistory() { custom.history.push({ bodies: snapshotBodies(), active: custom.active }); if (custom.history.length > 100) custom.history.shift(); custom.future = []; updateHistoryBtns(); }
   function restoreSnap(h) { custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base })); custom.active = h.active; customChanged(); }
   function undo() {
-    if (custom.tiled && custom.removed.length) { stopShake(); custom.removed.pop(); showTiled(); return; }   // after taking panels out, undo puts the last one back
+    if (custom.tiled && custom.removed.length) { stopShake(); custom.retake.push(custom.removed.pop()); showTiled(); return; }   // after taking panels out, undo puts the last one back
     if (!custom.history.length) return; custom.future.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.history.pop()); updateHistoryBtns(); }
-  function redo() { if (!custom.future || !custom.future.length || (custom.tiled && custom.removed.length)) return; custom.history.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.future.pop()); updateHistoryBtns(); }
-  function updateHistoryBtns() { const u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn'); if (u) u.disabled = !custom.history.length && !(custom.tiled && custom.removed.length); if (r) r.disabled = !(custom.future && custom.future.length); }
+  function redo() {
+    if (custom.tiled && custom.retake.length) { stopShake(); custom.removed.push(custom.retake.pop()); showTiled(); return; }   // take the panel out again
+    if (!custom.future || !custom.future.length || (custom.tiled && custom.removed.length)) return; custom.history.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.future.pop()); updateHistoryBtns(); }
+  function updateHistoryBtns() { const u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn'); if (u) u.disabled = !custom.history.length && !(custom.tiled && custom.removed.length); if (r) r.disabled = !(custom.future && custom.future.length) && !(custom.tiled && custom.retake.length); }
 
   function surfaceCount(b) { return FH.surfaceOf([...b.cubes].map(s => s.split(',').map(Number))).size; }
   function updateTileBtn() {
@@ -1727,19 +1729,15 @@
     if (blockGroup) blockGroup.visible = false;
     refreshCreateStatus(); updateUI(); updateRemoveUI(); updateHistoryBtns();
   }
-  const removeBox = $('removeBox'), removeModeBtn = $('removeModeBtn'), removeUndoBtn = $('removeUndoBtn'), removeAllBtn = $('removeAllBtn'), removeInfo = $('removeInfo');
+  const removeBox = $('removeBox'), removeModeBtn = $('removeModeBtn'), removeInfo = $('removeInfo');
   function updateRemoveUI() {
     const on = state.mode === 'create' && !!custom.tiled;
     removeBox.hidden = !on; if (!on) custom.removeMode = false;
-    removeUndoBtn.textContent = T('1枚戻す', 'Put one back'); removeAllBtn.textContent = T('すべて戻す', 'Put all back');
     if (!on) { removeModeBtn.textContent = T('パネルを外す：オフ', 'Take out panels: off'); removeModeBtn.classList.remove('active'); return; }
     const nR = custom.removed.length, nS = custom.tiled.length - nR;
     removeModeBtn.textContent = custom.removeMode ? T('パネルを外す：オン', 'Take out panels: on') : T('パネルを外す：オフ', 'Take out panels: off');
     removeModeBtn.classList.toggle('active', custom.removeMode); removeModeBtn.setAttribute('aria-pressed', String(custom.removeMode));
-    removeUndoBtn.disabled = !nR; removeAllBtn.disabled = !nR;
-    removeInfo.textContent = (nR ? T(`外したパネル：${nR}枚（残り${nS}枚）。いまの形で揺らしたり解析したりできます。`, `Panels taken out: ${nR} (${nS} left). Play the simulation or analyse the form as it is now.`) : '')
-      + (custom.removeMode ? T('外したいパネルをクリックしてください（オンの間は、形をクリックしてもブロック表示に戻りません）。', 'Click a panel to take it out (while this is on, clicking the form does not go back to blocks).')
-        : nR ? '' : T('オンにして外したいパネルをクリックすると、そのパネルがない状態で解析できます。', 'Turn this on and click panels to analyse the form without them.'));
+    removeInfo.textContent = nR ? T(`外したパネル：${nR}枚（残り${nS}枚）`, `Panels taken out: ${nR} (${nS} left)`) : ''; removeInfo.hidden = !nR;
   }
   function takeOutPanel(hit) {
     if (!A || !A.order || hit.faceIndex == null) return;
@@ -1749,19 +1747,17 @@
     const zLow = ps => Math.min(...ps.map(q => Math.min(...FH.partCells(q).map(c => c[2]))));
     const rest = shown.filter(q => q !== part);
     if (zLow(rest) > zLow(custom.tiled)) {     // the form would float: the panels left would be analysed as if they stood on the ground
-      removeInfo.textContent = T('地面に接しているパネルをすべて外すことはできません（残りの形が宙に浮いてしまうため）。', 'You cannot take out every panel that touches the ground (the rest would float in the air).');
+      removeInfo.hidden = false; removeInfo.textContent = T('地面に接しているパネルをすべて外すことはできません（残りの形が宙に浮いてしまうため）。', 'You cannot take out every panel that touches the ground (the rest would float in the air).');
       return;
     }
     stopShake(); stopBatch();
-    custom.removed.push(pkey(part));
+    custom.removed.push(pkey(part)); custom.retake = [];
     showTiled(); updateSaveBtn();
   }
   removeModeBtn.addEventListener('click', () => { custom.removeMode = !custom.removeMode; updateRemoveUI(); });
-  removeUndoBtn.addEventListener('click', () => { if (!custom.removed.length) return; stopShake(); custom.removed.pop(); showTiled(); });
-  removeAllBtn.addEventListener('click', () => { if (!custom.removed.length) return; stopShake(); custom.removed = []; showTiled(); });
 
   function customChanged(keepTiles) {
-    if (!keepTiles) { custom.tiled = null; custom.removed = []; custom.removeMode = false; } stopBatch();
+    if (!keepTiles) { custom.tiled = null; custom.removed = []; custom.retake = []; custom.removeMode = false; } stopBatch();
     clearAssembly(); renderBlocks(); blockGroup.visible = !custom.tiled; state.buildStep = 0;
     current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null, provider: null };
     updateSaveBtn(); refreshCreateStatus(); updateUI(); scheduleCheck(); updateRemoveUI();
@@ -1988,7 +1984,7 @@
       // overlaps between different shells are refused; overlapping corners inside one shell are shown instead
       const ov = FH.realOverlap(parts, metric) - bodies.reduce((s, b, bi) => s + FH.realOverlap(parts.filter(p => p[9] === bi), metric), 0);
       if (ov > 1) { refreshCreateStatus(T(`塊どうしのパネルが実寸で重なってしまいます（約${(ov / 1e6).toFixed(3)}リットル）。塊の位置を少し離してください。`, `Panels of different shells overlap at full size (about ${(ov / 1e6).toFixed(3)} litres). Move the shells a little further apart.`)); return; }
-      custom.tiled = parts; custom.bodies = bodies; custom.removed = []; custom.removeMode = false;
+      custom.tiled = parts; custom.bodies = bodies; custom.removed = []; custom.retake = []; custom.removeMode = false;
       showTiled(); renderBlocks(); blockGroup.visible = false;
     } catch (err) { refreshCreateStatus(T('割り付けを実行できませんでした：', 'Could not run the layout: ') + engineError(err)); }
     finally { tileBtn.disabled = false; tileBusy = false; tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels'); updateTileBtn(); }
@@ -2021,7 +2017,7 @@
     } else custom.bodies = [];
     custom.bodies.forEach(seedOverlapCache);
     custom.tiled = src.parts && custom.bodies.every(b => b.base) ? src.parts.slice() : null;
-    custom.removed = custom.tiled ? removedParts.map(pkey) : []; custom.removeMode = false;
+    custom.removed = custom.tiled ? removedParts.map(pkey) : []; custom.retake = []; custom.removeMode = false;
     enterCreate(true); updateHistoryBtns();
   }
 
@@ -2305,12 +2301,18 @@
 
   // ------------------------------------------------------------------ "?" explanations
   const HELP = {
+    remove: () => `<h3>パネルを外す</h3><ul>
+      <li>オンにして外したいパネルをクリックすると、そのパネルがない状態で「解析する」や「シミュレーション再生」で計算できます。</li>
+      <li>外したパネルは、上の「戻る」（Ctrl＋Z）で1枚ずつ戻せます。「進む」（Ctrl＋Shift＋Z）でもう一度外せます。</li>
+      <li>オンの間は、形をクリックしてもブロック表示に戻りません。オフにすると、形をクリックしてブロック表示に戻り、形を直せます。</li>
+      <li>地面に接しているパネルをすべて外すことはできません（残りの形が宙に浮いてしまうため）。</li>
+      <li>保存すると外した状態も記録され、「形を編集」で開き直すと外したパネルも元どおり扱えます。</li></ul>`,
     create: () => `<h3>つくるの使い方</h3><ul>
       <li>地面かブロックの面をクリックすると、選んだブロックを積めます。右クリック（または Alt を押しながらクリック）で取り除きます。Alt を押している間は消える範囲が赤く表示されます。</li>
       <li>ドラッグで視点を回します（地面の下に回り込んで、下から見上げることもできます）。Shiftを押しながらドラッグ（またはホイールを押しながらドラッグ）すると、CADソフトのように視点を平行に移動できます。スクロールで拡大・縮小します。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
-      <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「シミュレーション再生」で計算できます（「1枚戻す」「すべて戻す」で元に戻せます。保存すると外した状態も記録されます）。</li>
+      <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「シミュレーション再生」で計算できます（「戻る」で1枚ずつ戻せます。保存すると外した状態も記録されます）。</li>
       <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれ、色はすべて木の色です。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「シミュレーション再生」で地震の揺れを試せます。</li></ul>`,
     colors: () => `<h3>青と赤の意味</h3><p>ブロックを置く前にかざした段階で、置いたあとの形を自動で調べます。</p><ul>
@@ -2386,12 +2388,18 @@
   const formName = f => T(f.name, f.en || f.name);
   const formDesc = f => T(f.desc, FORM_EN[f.key] || '');
   const HELP_EN = {
+    remove: () => `<h3>Taking panels out</h3><ul>
+      <li>Turn this on and click panels to take them out; “Analyse” and “Play simulation” then work on the form without them.</li>
+      <li>“Undo” at the top (Ctrl+Z) puts them back one by one; “Redo” (Ctrl+Shift+Z) takes them out again.</li>
+      <li>While this is on, clicking the form does not go back to blocks. Turn it off and click the form to return to blocks and edit the shape.</li>
+      <li>You cannot take out every panel that touches the ground (the rest would float in the air).</li>
+      <li>Saving keeps the panels taken out; “Edit form” brings them back as they were.</li></ul>`,
     create: () => `<h3>How to use Build</h3><ul>
       <li>Click the ground or the face of a block to add the selected block. Right-click (or Alt+click) a block to remove it; holding Alt highlights the cells to be removed in red.</li>
       <li>Drag to orbit the view (you can also go below the ground and look up). Shift+drag (or drag with the middle button) moves the view, as in CAD software. Scroll to zoom.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
-      <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Put one back” / “Put all back” undo this; saving keeps the panels taken out).</li>
+      <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Undo” puts them back one by one; saving keeps the panels taken out).</li>
       <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, all in a wood colour.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use “Play simulation” on the right to test the form in an earthquake.</li></ul>`,
     colors: () => `<h3>What blue and red mean</h3><p>As soon as you hover over a spot, the page checks the shape you would get by placing the block there.</p><ul>

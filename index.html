@@ -967,6 +967,7 @@
   .remove-box { display: flex; flex-direction: column; gap: 6px; }
   .remove-box[hidden] { display: none; }
   .remove-row { display: flex; gap: 6px; }
+  .remove-row { align-items: center; }
   .remove-row .ghost-btn { flex: 1; }
   #removeModeBtn.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
   .remove-info { margin: 0; }
@@ -1150,10 +1151,9 @@
 
         <!-- after the layout: take panels out one by one and analyse what is left -->
         <div class="remove-box" id="removeBox" hidden>
-          <button class="ghost-btn" id="removeModeBtn" aria-pressed="false">パネルを外す：オフ</button>
           <div class="remove-row">
-            <button class="ghost-btn" id="removeUndoBtn">1枚戻す</button>
-            <button class="ghost-btn" id="removeAllBtn">すべて戻す</button>
+            <button class="ghost-btn" id="removeModeBtn" aria-pressed="false">パネルを外す：オフ</button>
+            <button class="help-btn" data-help="remove" aria-label="パネルを外すについて">?</button>
           </div>
           <p class="create-hint remove-info" id="removeInfo"></p>
         </div>

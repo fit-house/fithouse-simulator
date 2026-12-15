@@ -133,8 +133,7 @@
     '揺れの強さ（震度）と結果': 'Shaking (JMA intensity) and result',
     '解析の根拠と指標': 'Basis of the analysis and indicators',
     'パネルを外す：オフ': 'Take out panels: off',
-    '1枚戻す': 'Put one back',
-    'すべて戻す': 'Put all back',
+    'パネルを外すについて': 'About taking panels out',
     '解析の進み具合': 'Analysis progress',
     '入力する揺れについて': 'About the ground motion',
   };

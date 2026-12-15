@@ -44,7 +44,7 @@
   const state = {
     mode: 'gallery', sel: null,
     direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, mag: 1,
-    sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: true, buildStep: 0, playingBuild: false,
+    levelOff: false, sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: true, buildStep: 0, playingBuild: false,
     shaking: false, shakeTime: 0, collapsed: false, brush: '3', snap3: false,
     panel: { a: 760, t: 120 },
   };
@@ -495,7 +495,7 @@
   function paint() {
     if (!A) { if (stepArrow) stepArrow.visible = false; return; }
     const col = A.g.getAttribute('color').array, ecol = A.eg.getAttribute('color').array;
-    const rel = state.showWeak ? quakeRel() : null, w = rel || !staticBox.open ? null : weakSet();
+    const rel = state.showWeak && !state.levelOff ? quakeRel() : null, w = rel || !staticBox.open || state.levelOff ? null : weakSet();
     const tmp = new THREE.Color(), tmpE = new THREE.Color();
     A.order.forEach((pi, n) => {
       tmp.copy(WOOD).multiplyScalar(BODY_TONES[A.bodies[pi] % BODY_TONES.length]); tmpE.copy(EDGE);
@@ -844,7 +844,7 @@
   function setPlayIcon() { qpIcon.innerHTML = Q.playing ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>' : '<polygon points="6,4 20,12 6,20"/>'; }
   function startQuake() {
     if (!current || !current.parts || !current.parts.length) return;
-    stopQuake(); stopBuildPlay(); state.buildStep = current.parts.length;
+    stopQuake(); stopBuildPlay(); state.buildStep = current.parts.length; state.levelOff = false;
     const L = LEVELS[state.level], cond = condKey(state.rec, L.I), rp = replayCache.get(cond);
     if (rp) {               // analysed already: play it back without computing
       Object.assign(Q, { cond, dur: rp.dur, started: performance.now(), playing: true, playT: 0, com: rp.com, n: rp.n, nc: rp.nc, dt: rp.dt, done: true, result: rp.result });
@@ -1023,7 +1023,8 @@
     recChips.querySelectorAll('[data-rec]').forEach(b => { const r = recOf(b.dataset.rec); b.textContent = shortRec(r); b.title = T(`${r.name}・${r.site}（記録の計測震度 ${r.I.toFixed(2)}）`, `${recName(r)} – ${recSite(r)} (instrumental intensity ${r.I.toFixed(2)})`); b.classList.toggle('active', b.dataset.rec === state.rec); });
     shindoChips.querySelectorAll('[data-level]').forEach(b => { b.textContent = LEVELS[+b.dataset.level].label; b.classList.toggle('active', +b.dataset.level === state.level); });
     const rec = recOf(state.rec), L = LEVELS[state.level];
-    if (rec) shindoInfo.textContent = T(`標準の揺れを ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} 倍（最大 水平${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))}・Z ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal）`, `standard motion × ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} (peak ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal horizontal, Z ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal)`);
+    if (rec && state.levelOff) shindoInfo.textContent = T('震度を選ぶと、その結果を色で表示します', 'Pick an intensity to colour its result');
+    else if (rec) shindoInfo.textContent = T(`標準の揺れを ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} 倍（最大 水平${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))}・Z ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal）`, `standard motion × ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} (peak ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal horizontal, Z ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal)`);
   }
   function renderGradeTable() {
     gradeTable.innerHTML = '';
@@ -1033,8 +1034,13 @@
       add('gr', shortRec(r), r.name);
       LEVELS.forEach((L, i) => {
         const res = quakeResult(r.key, L.I), c = add('gc', res ? ['○', '△', '▲', '×'][res.grade] : '·', res ? GRADES[res.grade].label + T(`（ずれ最大 ${res.joint.toFixed(1)}mm）`, ` (max slip ${res.joint.toFixed(1)} mm)`) : T('未計算：押すと選んで「地震シミュレーション」で計算できます', 'Not computed yet: click to select it, then press “Earthquake simulation”'));
-        c.className = 'gc ' + (res ? 'g' + res.grade : 'na') + (r.key === state.rec && i === state.level ? ' sel' : '');
-        c.addEventListener('click', () => { state.rec = r.key; state.level = i; stopQuake(); updateUI(); });
+        c.className = 'gc ' + (res ? 'g' + res.grade : 'na') + (r.key === state.rec && i === state.level && !state.levelOff ? ' sel' : '');
+        c.addEventListener('click', () => {
+          // the chosen intensity again: back to the plain laid-out form (no result colours); another one: choose it
+          if (r.key === state.rec && i === state.level && !state.levelOff) state.levelOff = true;
+          else { state.rec = r.key; state.level = i; state.levelOff = false; }
+          stopQuake(); updateUI();
+        });
       });
     });
   }
@@ -1441,15 +1447,12 @@
     if (!A || !A.basePos || !current || !current.parts) return;
     const pos = A.basePos, parts = A.parts, out = [];
     const g = (c, v) => { out.push(String(c), String(v)); };
-    const rel = state.showWeak ? quakeRel() : null, hasRel = !!(rel && rel.length === parts.length);
-    const SLIP = [[2, 8, '0-2mm'], [10, 2, '2-10mm'], [60, 30, '10-60mm'], [Infinity, 1, '60mm+']];
-    const slipCls = mm => SLIP.findIndex(c => mm <= c[0]);
     const zFloor = Math.min(...parts.map(p => p[8]));
     const roleOf = p => { const u = p.slice(0, 3), v = p.slice(3, 6), nz = u[0] * v[1] - u[1] * v[0]; return !nz ? 'WALL' : p[8] === zFloor ? 'FLOOR' : 'ROOF'; };
-    const LAYERS = [['FH_FLOOR', 4], ['FH_WALL', 7], ['FH_ROOF', 5]];
+    const WOOD = 31;      // ACI 31 (255,191,127): the closest DXF colour to the panels' wood tone; all panels plain wood, no result colours
+    const LAYERS = [['FH_FLOOR', WOOD], ['FH_WALL', WOOD], ['FH_ROOF', WOOD]];
     const f = v => (Math.round(v * 1000) / 1000).toString();
-    g(999, 'FitHouse panels - units: millimetres, scale 1:1, Z up. One POLYLINE polyface mesh per panel.');
-    if (hasRel) g(999, 'Entity colour = largest joint slip in the shaking shown: grey 0-2mm, yellow 2-10mm, orange 10-60mm, red over 60mm.');
+    g(999, 'FitHouse panels - units: millimetres, scale 1:1, Z up. One POLYLINE polyface mesh per panel, wood colour (ACI 31) by layer.');
     g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(9, '$MEASUREMENT'); g(70, 1); g(0, 'ENDSEC');
     g(0, 'SECTION'); g(2, 'TABLES');
     g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0.0); g(0, 'ENDTAB');
@@ -1471,7 +1474,7 @@
       const edges = new Map();
       tris.forEach((t, ti) => { for (let e = 0; e < 3; e++) { const a = t[e], b = t[(e + 1) % 3], k = Math.min(a, b) + ',' + Math.max(a, b); (edges.get(k) || edges.set(k, []).get(k)).push(ti); } });
       const hidden = (t, ti, e) => { const a = t[e], b = t[(e + 1) % 3]; return (edges.get(Math.min(a, b) + ',' + Math.max(a, b)) || []).some(tj => tj !== ti && nrm[tj][0] * nrm[ti][0] + nrm[tj][1] * nrm[ti][1] + nrm[tj][2] * nrm[ti][2] > 0.9999); };
-      g(0, 'POLYLINE'); g(8, layer); if (hasRel) g(62, SLIP[slipCls(rel[pi])][1]); g(66, 1); g(10, 0); g(20, 0); g(30, 0); g(70, 64); g(71, verts.length); g(72, tris.length);
+      g(0, 'POLYLINE'); g(8, layer); g(66, 1); g(10, 0); g(20, 0); g(30, 0); g(70, 64); g(71, verts.length); g(72, tris.length);
       verts.forEach(v => { g(0, 'VERTEX'); g(8, layer); g(10, f(v[0])); g(20, f(v[1])); g(30, f(v[2])); g(70, 192); });
       tris.forEach((t, ti) => {
         g(0, 'VERTEX'); g(8, layer); g(10, 0); g(20, 0); g(30, 0); g(70, 128);
@@ -1507,7 +1510,7 @@
     }
     if (state.mode === 'gallery' || custom.tiled) {
       stageActions.appendChild(actionBtn('JSON', exportJSON, null, T('JSON形式で保存', 'Export as JSON')));
-      stageActions.appendChild(actionBtn('DXF', exportDXF, null, T('DXF形式で書き出す（実寸・mm、パネル1枚ずつ独立。揺らした結果があれば、ずれの大きさで色分け）', 'Export as DXF (full size in mm, every panel a separate object; coloured by joint slip when a shaking result is shown)')));
+      stageActions.appendChild(actionBtn('DXF', exportDXF, null, T('DXF形式で書き出す（実寸・mm、パネル1枚ずつ独立、木の色）', 'Export as DXF (full size in mm, every panel a separate object, wood colour)')));
     }
   }
   function showRename() {
@@ -2309,7 +2312,7 @@
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
       <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「地震シミュレーション」で計算できます（「1枚戻す」「すべて戻す」で元に戻せます。保存すると外した状態も記録されます）。</li>
-      <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれます。揺らした結果を表示していれば、ずれの大きさで色分けされます。</li>
+      <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれ、色はすべて木の色です。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「地震シミュレーション」で地震の揺れを試せます。</li></ul>`,
     colors: () => `<h3>青と赤の意味</h3><p>ブロックを置く前にかざした段階で、置いたあとの形を自動で調べます。</p><ul>
       <li><b style="color:#4f86e8">青</b>：同じパネルだけで、カットせず、重ならずに、閉じた殻として組める形です。</li>
@@ -2390,7 +2393,7 @@
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
       <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Put one back” / “Put all back” undo this; saving keeps the panels taken out).</li>
-      <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, coloured by joint slip when a shaking result is shown.</li>
+      <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, all in a wood colour.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use “Earthquake simulation” on the right to test the form in an earthquake.</li></ul>`,
     colors: () => `<h3>What blue and red mean</h3><p>As soon as you hover over a spot, the page checks the shape you would get by placing the block there.</p><ul>
       <li><b style="color:#4f86e8">Blue</b>: the shape can be closed with this single panel type – no cutting and no overlaps.</li>

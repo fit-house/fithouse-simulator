@@ -130,6 +130,7 @@
     '閉じる': 'Close',
     '全部の震度を計算する': 'Compute every intensity',
     '解析する': 'Analyse',
+    '揺れの強さ（震度）と結果': 'Shaking (JMA intensity) and result',
     '解析の根拠と指標': 'Basis of the analysis and indicators',
     'パネルを外す：オフ': 'Take out panels: off',
     '1枚戻す': 'Put one back',

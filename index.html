@@ -961,7 +961,7 @@
   .ana-meta { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--ink-caption); font-variant-numeric: tabular-nums; }
   .ana-meta #anaPct { color: var(--ink-primary); font-size: 14px; }
   .ana-note { margin: 0; }
-  #snapBtn[hidden], #addBodyBtn[hidden], .create-hint[hidden] { display: none; }
+  #snapBtn[hidden], #addBodyBtn[hidden], .create-hint[hidden], .chip-row[hidden], .slider-group[hidden] { display: none; }
   .remove-box { display: flex; flex-direction: column; gap: 6px; }
   .remove-box[hidden] { display: none; }
   .remove-row { display: flex; gap: 6px; }
@@ -1260,9 +1260,11 @@
         <div class="slider-group" hidden>
           <div class="chip-row" id="recChips"></div>
         </div>
+        <!-- intensity: one table both picks the intensity and shows its result (pick the chosen one again to clear the colours) -->
         <div class="slider-group">
-          <div class="slider-head"><span class="slider-name">揺れの強さ（震度）<button class="help-btn" data-help="shindo" aria-label="震度について">?</button> <button class="help-btn" data-help="records" aria-label="入力する揺れについて">?</button></span><span class="slider-val" id="shindoInfo">—</span></div>
-          <div class="chip-row shindo-row" id="shindoChips"></div>
+          <div class="slider-head"><span class="slider-name">揺れの強さ（震度）と結果 <button class="help-btn" data-help="shindo" aria-label="震度について">?</button> <button class="help-btn" data-help="records" aria-label="入力する揺れについて">?</button> <button class="help-btn" data-help="grades" aria-label="判定の基準">?</button></span><span class="slider-val" id="shindoInfo">—</span></div>
+          <div class="grade-table" id="gradeTable"></div>
+          <div class="chip-row shindo-row" id="shindoChips" hidden></div>
         </div>
 
         <button class="shake-btn" id="shakeBtn">
@@ -1300,10 +1302,6 @@
           <div class="metric-card"><div class="metric-val" id="massVal">—</div><div class="metric-lbl">重さ（OSB＋EPSパネル）</div></div>
         </div>
 
-        <div class="slider-group">
-          <div class="slider-head"><span class="slider-name">震度ごとの結果 <button class="help-btn" data-help="grades" aria-label="判定の基準">?</button></span></div>
-          <div class="grade-table" id="gradeTable"></div>
-        </div>
 
         <div class="divider"></div>
 

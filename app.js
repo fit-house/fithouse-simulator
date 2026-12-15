@@ -1417,7 +1417,7 @@
       galleryList.appendChild(galleryItem('saved', f.id, f.owner, Store.author(f), formTitle(f), spec, d.parts || [], 'saved:' + f.owner + '/' + f.id + '@' + d.updatedAt, ms ? T('耐震の目安＝標準の揺れで、倒れずに耐えた最大の震度（地面に置いただけ・摩擦0.40）', 'Seismic rating = the highest JMA intensity survived in the standard ground motion (resting on the ground, friction 0.40)') : ''));
     });
     if (!TD && (D.dynPrecomputed || []).includes(panelKey())) loadDyn(panelKey()).then(t => { if (t && state.mode === 'gallery') { buildGallery(); updateUI(); } });
-    leftPanelBadge.textContent = state.mode === 'gallery' ? `${saved.length} FORMS` : leftPanelBadge.textContent;
+    if (state.mode === 'gallery') { leftPanelBadge.textContent = `${saved.length} FORMS`; leftPanelBadge.hidden = false; }
     markActive();
   }
 
@@ -2035,7 +2035,7 @@
     modeGalleryBtn.classList.remove('active'); modeGalleryBtn.setAttribute('aria-selected', 'false');
     galleryList.style.display = 'none'; createPanelBody.classList.add('visible'); stageWrap.classList.add('create-active');
     importFormBtn.hidden = true;
-    leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.textContent = T(`${state.panel.a}mm 格子`, `${state.panel.a} mm grid`);
+    leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.hidden = true;
     stageHint.textContent = T('クリックで積む · 右クリック／Alt＋クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click / Alt+click to remove · drag to orbit · Shift+drag to pan');
     if (!fromEditor && !custom.bodies.length && !custom.history.length) custom.name = '';   // start from an empty ground
     formNameInput.value = custom.name || ''; updateHistoryBtns();
@@ -2067,12 +2067,11 @@
   }
 
   function updateBrushLabels() {
-    const a = state.panel.a, m = x => (x / 1000).toFixed(2).replace(/0$/, '') + 'm';
-    $('brushLabel').textContent = T(`積むブロック（1マス＝${Math.round(a)}mm）`, `Block to stack (1 cell = ${Math.round(a)} mm)`);
-    document.querySelector('[data-brush-label="3"]').textContent = T(`3×3×3マス（${m(3 * a)}角）`, `3×3×3 cube (${m(3 * a)})`);
-    document.querySelector('[data-brush-label="slab"]').textContent = T(`3×3×1マスの板（${m(3 * a)}×${m(3 * a)}×${m(a)}）`, `3×3×1 slab (${m(3 * a)}×${m(3 * a)}×${m(a)})`);
-    document.querySelector('[data-brush-label="1"]').textContent = T(`1マス（${m(a)}角）`, `Single cell (${m(a)})`);
-    document.querySelector('[data-brush-label="bar"]').textContent = T(`3×1×1マスの棒（${m(3 * a)}×${m(a)}×${m(a)}）`, `3×1×1 bar (${m(3 * a)}×${m(a)}×${m(a)})`);
+    $('brushLabel').textContent = T('積むブロック', 'Block to stack');
+    document.querySelector('[data-brush-label="3"]').textContent = T('3×3×3マス', '3×3×3 cube');
+    document.querySelector('[data-brush-label="slab"]').textContent = T('3×3×1マスの板', '3×3×1 slab');
+    document.querySelector('[data-brush-label="1"]').textContent = T('1マス', 'Single cell');
+    document.querySelector('[data-brush-label="bar"]').textContent = T('3×1×1マスの棒', '3×1×1 bar');
   }
   function updateSaveBtn() {
     const ex = custom.id ? Store.get(custom.owner, custom.id) : null;
@@ -2130,7 +2129,7 @@
     try { localStorage.setItem('fithouse.panel', JSON.stringify(state.panel)); } catch (e) { /* ignore */ }
     if (state.mode === 'gallery') { buildGallery(); selectForm(state.sel); }
     else {
-      leftPanelBadge.textContent = T(`${a}mm 格子`, `${a} mm grid`); updateBrushLabels();
+      leftPanelBadge.hidden = true; updateBrushLabels();
       centerCreateGroup();
       const tiled = custom.tiled; customChanged(true);
       if (tiled) showTiled();
@@ -2504,7 +2503,7 @@
     { const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`; }
     if (state.mode === 'gallery') { leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery'); stageHint.textContent = T('ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大', 'Drag to orbit · Shift+drag to pan · scroll to zoom'); buildGallery(); if (current && current.sel) { const f = Store.get(current.sel.owner, current.sel.id); if (f) current.title = formTitle(f); } }
     else { if (current && !custom.name && /^(オリジナル形状|Custom form)$/.test(current.title || '')) current.title = T('オリジナル形状', 'Custom form');
-      leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.textContent = T(`${state.panel.a}mm 格子`, `${state.panel.a} mm grid`); stageHint.textContent = T('クリックで積む · 右クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click to remove · drag to orbit · Shift+drag to pan'); refreshCreateStatus(); }
+      leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.hidden = true; stageHint.textContent = T('クリックで積む · 右クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click to remove · drag to orbit · Shift+drag to pan'); refreshCreateStatus(); }
     if (!panelPop.hidden) showPanelInfo();
     drawChart(); quakeStatusText(); updateUI();
   }

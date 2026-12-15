@@ -92,7 +92,7 @@
     '地震の記録について': 'About the records',
     '揺れの強さ（震度）': 'Shaking (JMA intensity)',
     '震度について': 'About seismic intensity',
-    '揺らす（計算して再生）': 'Shake (compute and play)',
+    '地震シミュレーション': 'Earthquake simulation',
     '再生・一時停止': 'Play / pause',
     '再生位置': 'Playback position',
     '地面の揺れ（加速度）': 'Ground acceleration',

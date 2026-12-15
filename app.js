@@ -626,7 +626,7 @@
 
   // ------------------------------------------------------------------ “Analyse”: everything for this form, on this computer's CPU
   // 1) the static limit for every condition the sliders offer (4 ground cases × 5 panel frictions × 8 directions), and
-  // 2) the shaking at every intensity for the current settings (kept frame by frame, so “Shake” replays at once).
+  // 2) the shaking at every intensity for the current settings (kept frame by frame, so “Earthquake simulation” replays at once).
   // Work is spread over the CPU cores. The limit never drops when a friction rises, so where it is equal at a lower and at a
   // higher friction it is the same at every point in between, and that LP is skipped (same rule as tools/precompute_m2.py).
   const ANA_GK = ['g0.4', 'free', 'g0.8', 'fixed'];       // ascending ground friction
@@ -1032,7 +1032,7 @@
     RECS.forEach(r => {
       add('gr', shortRec(r), r.name);
       LEVELS.forEach((L, i) => {
-        const res = quakeResult(r.key, L.I), c = add('gc', res ? ['○', '△', '▲', '×'][res.grade] : '·', res ? GRADES[res.grade].label + T(`（ずれ最大 ${res.joint.toFixed(1)}mm）`, ` (max slip ${res.joint.toFixed(1)} mm)`) : T('未計算：押すと選んで「揺らす」で計算できます', 'Not computed yet: click to select it, then press Shake'));
+        const res = quakeResult(r.key, L.I), c = add('gc', res ? ['○', '△', '▲', '×'][res.grade] : '·', res ? GRADES[res.grade].label + T(`（ずれ最大 ${res.joint.toFixed(1)}mm）`, ` (max slip ${res.joint.toFixed(1)} mm)`) : T('未計算：押すと選んで「地震シミュレーション」で計算できます', 'Not computed yet: click to select it, then press “Earthquake simulation”'));
         c.className = 'gc ' + (res ? 'g' + res.grade : 'na') + (r.key === state.rec && i === state.level ? ' sel' : '');
         c.addEventListener('click', () => { state.rec = r.key; state.level = i; stopQuake(); updateUI(); });
       });
@@ -1089,9 +1089,9 @@
         + (res.crush > 1 ? T(` パネルの面の断熱材（EPS）が最大${res.crush.toFixed(0)}mmつぶれます。`, ` The EPS core under a panel face is crushed by up to ${res.crush.toFixed(0)} mm.`) : '')
         + (stv > 2 ? T(` ※地震の前から、摩擦だけで支えるパネルが自分の重さで最大${Math.round(stv)}mmずれています（ずれの値は地震によって増えた分です）。`, ` Note: before the earthquake, panels held only by friction have already settled by up to ${Math.round(stv)} mm under their own weight (the slip values above are what the shaking adds).`) : '')
         + T(`（${cond}）`, ` (${cond})`);
-    } else if (settleInfo() && settleInfo().grade === 3) verdictText.textContent = T(`地震の前に、自分の重さだけで、摩擦だけで支えるパネルがずれ落ち、${settleInfo().settle > 1000 ? 'そのまま下まで落ちます' : 'ほぞが外れ始めます（計算上のずれ ' + Math.round(settleInfo().settle) + 'mm）'}。ビスで留めていないため、すき間があると両脇の摩擦だけでは留まれません。ほぞのすき間やビスの有無で結果が大きく変わるため、「？」の説明もご覧ください。「揺らす」で動きを確かめられます。`,
-      `Even without an earthquake, panels held only by friction slide down under their own weight and ${settleInfo().settle > 1000 ? 'fall through' : 'start to leave their joints (computed slip ' + Math.round(settleInfo().settle) + ' mm)'}. With no screws, friction at the sides cannot hold them once the joints have play. The result depends strongly on the play and on whether screws are used – see the “?” notes. Press Shake to watch it.`);
-    else verdictText.textContent = T(`この条件（${cond}）では、まだ計算していません。「揺らす」を押すと、パネル1枚ずつの動きを計算して再生します。`, `Not computed yet for these conditions (${cond}). Press Shake to compute how every panel moves and play it back.`);
+    } else if (settleInfo() && settleInfo().grade === 3) verdictText.textContent = T(`地震の前に、自分の重さだけで、摩擦だけで支えるパネルがずれ落ち、${settleInfo().settle > 1000 ? 'そのまま下まで落ちます' : 'ほぞが外れ始めます（計算上のずれ ' + Math.round(settleInfo().settle) + 'mm）'}。ビスで留めていないため、すき間があると両脇の摩擦だけでは留まれません。ほぞのすき間やビスの有無で結果が大きく変わるため、「？」の説明もご覧ください。「地震シミュレーション」で動きを確かめられます。`,
+      `Even without an earthquake, panels held only by friction slide down under their own weight and ${settleInfo().settle > 1000 ? 'fall through' : 'start to leave their joints (computed slip ' + Math.round(settleInfo().settle) + ' mm)'}. With no screws, friction at the sides cannot hold them once the joints have play. The result depends strongly on the play and on whether screws are used – see the “?” notes. Press “Earthquake simulation” to watch it.`);
+    else verdictText.textContent = T(`この条件（${cond}）では、まだ計算していません。「地震シミュレーション」を押すと、パネル1枚ずつの動きを計算して再生します。`, `Not computed yet for these conditions (${cond}). Press “Earthquake simulation” to compute how every panel moves and play it back.`);
     if (hasParts && current && current.layoutNote) verdictText.textContent = current.layoutNote + ' ' + verdictText.textContent;
     // cards
     const show = res || null;
@@ -1109,7 +1109,7 @@
     massVal.innerHTML = hc ? `${(hc.mass / 1000).toFixed(1)}<span>t</span>` : '—';
     // shake button
     if (Q.job) { shakeBtnText.textContent = T('計算をやめる', 'Stop calculation'); shakeBtn.classList.add('shaking'); }
-    else { shakeBtn.classList.remove('shaking'); shakeBtnText.textContent = Q.cond === condKey(state.rec, L.I) && Q.t.length ? T('もう一度再生', 'Play again') : replayCache.has(condKey(state.rec, L.I)) ? T('揺らす（解析済み・すぐ再生）', 'Shake (analysed, plays at once)') : T('揺らす（計算して再生）', 'Shake (compute and play)'); }
+    else { shakeBtn.classList.remove('shaking'); shakeBtnText.textContent = Q.cond === condKey(state.rec, L.I) && Q.t.length ? T('もう一度再生', 'Play again') : replayCache.has(condKey(state.rec, L.I)) ? T('地震シミュレーション（すぐ再生）', 'Earthquake simulation (plays at once)') : T('地震シミュレーション', 'Earthquake simulation'); }
     shakeBtn.disabled = !hasParts;
     if (!batch) { const allKnown = hasParts && LEVELS.every(L2 => quakeResult(state.rec, L2.I)); batchBtn.disabled = !hasParts || allKnown; batchBtn.textContent = allKnown ? T('全部の震度を計算済み', 'All intensities computed') : batchLabel(); }
     // static reference
@@ -1734,7 +1734,7 @@
     removeModeBtn.textContent = custom.removeMode ? T('パネルを外す：オン', 'Take out panels: on') : T('パネルを外す：オフ', 'Take out panels: off');
     removeModeBtn.classList.toggle('active', custom.removeMode); removeModeBtn.setAttribute('aria-pressed', String(custom.removeMode));
     removeUndoBtn.disabled = !nR; removeAllBtn.disabled = !nR;
-    removeInfo.textContent = (nR ? T(`外したパネル：${nR}枚（残り${nS}枚）。いまの形で揺らしたり解析したりできます。`, `Panels taken out: ${nR} (${nS} left). Shake or analyse the form as it is now.`) : '')
+    removeInfo.textContent = (nR ? T(`外したパネル：${nR}枚（残り${nS}枚）。いまの形で揺らしたり解析したりできます。`, `Panels taken out: ${nR} (${nS} left). Run the earthquake simulation or analyse the form as it is now.`) : '')
       + (custom.removeMode ? T('外したいパネルをクリックしてください（オンの間は、形をクリックしてもブロック表示に戻りません）。', 'Click a panel to take it out (while this is on, clicking the form does not go back to blocks).')
         : nR ? '' : T('オンにして外したいパネルをクリックすると、そのパネルがない状態で解析できます。', 'Turn this on and click panels to analyse the form without them.'));
   }
@@ -2308,9 +2308,9 @@
       <li>ドラッグで視点を回します（地面の下に回り込んで、下から見上げることもできます）。Shiftを押しながらドラッグ（またはホイールを押しながらドラッグ）すると、CADソフトのように視点を平行に移動できます。スクロールで拡大・縮小します。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
-      <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「揺らす」で計算できます（「1枚戻す」「すべて戻す」で元に戻せます。保存すると外した状態も記録されます）。</li>
+      <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「地震シミュレーション」で計算できます（「1枚戻す」「すべて戻す」で元に戻せます。保存すると外した状態も記録されます）。</li>
       <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれます。揺らした結果を表示していれば、ずれの大きさで色分けされます。</li>
-      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「揺らす」で地震の揺れを試せます。</li></ul>`,
+      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「地震シミュレーション」で地震の揺れを試せます。</li></ul>`,
     colors: () => `<h3>青と赤の意味</h3><p>ブロックを置く前にかざした段階で、置いたあとの形を自動で調べます。</p><ul>
       <li><b style="color:#4f86e8">青</b>：同じパネルだけで、カットせず、重ならずに、閉じた殻として組める形です。</li>
       <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
@@ -2363,9 +2363,9 @@
       <tr><td style="color:#e59a24">▲</td><td>損傷</td><td>はっきりずれる・浮き上がる、または EPS が5mmを超えてつぶれるが、ほぞは外れない</td></tr>
       <tr><td style="color:#eb4721">×</td><td>倒壊の恐れ</td><td>ずれ（自重でのずれを含む合計）がパネルの厚みの半分＝ほぞの深さの半分を超えた（ほぞが外れ始めた）</td></tr></table>
       <p>形全体が地面の上を滑ることは、パネルが外れないので判定には入れず、別に「形全体が地面を滑った距離」として表示します。</p>
-      <p>ギャラリーの基本の形は、パネル880×2400×120、パネルどうしの摩擦0.40、地面に置いただけ（摩擦0.4）、揺れの向き0°で計算済みです。条件を変えたときや、つくった形は「揺らす」でその場で計算します。</p>`,
+      <p>ギャラリーの基本の形は、パネル880×2400×120、パネルどうしの摩擦0.40、地面に置いただけ（摩擦0.4）、揺れの向き0°で計算済みです。条件を変えたときや、つくった形は「地震シミュレーション」でその場で計算します。</p>`,
     friction: () => `<h3>パネルどうしの摩擦係数</h3><p>パネルどうしが滑り始めるときの、押しつける力に対する横向きの力の割合です。OSB の表面や EPS の切り口どうしでは0.3〜0.5程度で、表面の状態や湿り気で変わります。滑り出したあとは、この値の0.75倍として計算します。</p>`,
-    static: () => `<h3>ゆっくり押したときの限界（簡易計算）</h3><p>地震の揺れを、ゆっくりと一定に増えていく横向きの力に置き換えて、パネルが動き出す限界を求める簡易な計算です（数値は、自重に対する横向きの力の割合）。</p><p>この方法は、パネルどうしを押しつけ合う力を都合よく仮定できてしまうため、摩擦だけで留まっているパネルがある形では強めに出ます。また、実際の地震は短い時間で向きが変わるため、この値を少し超えても倒れるとは限りません。判定には上の「揺らす」の結果を使ってください。「震度に直すと」は、標準の揺れの最大加速度がこの値に達する震度です。</p><p>ギャラリーの形は計算済みです。自分でつくった形は「解析する」を押すと、開いているパソコンのCPUで、摩擦・地面・揺れの向きのすべての条件と、震度5弱〜7の揺れをまとめて計算します。終わると、条件を変えてもすぐに結果が出ます。</p>`,
+    static: () => `<h3>ゆっくり押したときの限界（簡易計算）</h3><p>地震の揺れを、ゆっくりと一定に増えていく横向きの力に置き換えて、パネルが動き出す限界を求める簡易な計算です（数値は、自重に対する横向きの力の割合）。</p><p>この方法は、パネルどうしを押しつけ合う力を都合よく仮定できてしまうため、摩擦だけで留まっているパネルがある形では強めに出ます。また、実際の地震は短い時間で向きが変わるため、この値を少し超えても倒れるとは限りません。判定には上の「地震シミュレーション」の結果を使ってください。「震度に直すと」は、標準の揺れの最大加速度がこの値に達する震度です。</p><p>ギャラリーの形は計算済みです。自分でつくった形は「解析する」を押すと、開いているパソコンのCPUで、摩擦・地面・揺れの向きのすべての条件と、震度5弱〜7の揺れをまとめて計算します。終わると、条件を変えてもすぐに結果が出ます。</p>`,
   };
   const FORM_EN = {
     S1: 'A bridge built from two closed shells that corbel out from each bank and lean on each other at the crown – the principle of Japan’s Saruhashi bridge.',
@@ -2391,7 +2391,7 @@
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
       <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Put one back” / “Put all back” undo this; saving keeps the panels taken out).</li>
       <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, coloured by joint slip when a shaking result is shown.</li>
-      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use Shake on the right to test the form in an earthquake.</li></ul>`,
+      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use “Earthquake simulation” on the right to test the form in an earthquake.</li></ul>`,
     colors: () => `<h3>What blue and red mean</h3><p>As soon as you hover over a spot, the page checks the shape you would get by placing the block there.</p><ul>
       <li><b style="color:#4f86e8">Blue</b>: the shape can be closed with this single panel type – no cutting and no overlaps.</li>
       <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
@@ -2444,9 +2444,9 @@
       <tr><td style="color:#e59a24">▲</td><td>Damaged</td><td>Clear slip or uplift, or EPS crushed by more than 5 mm, but no joint comes out</td></tr>
       <tr><td style="color:#eb4721">×</td><td>Risk of collapse</td><td>Total slip (including settling) exceeds half the panel thickness, i.e. half the finger depth – a joint has started to come out</td></tr></table>
       <p>Sliding of the whole form across the ground does not separate any panels, so it is not part of the grade; it is shown separately as “Sliding of the whole form”.</p>
-      <p>The basic forms in the gallery are precomputed for a 880×2400×120 panel, panel friction 0.40, resting on the ground (friction 0.4), and direction 0°. With other settings, or for forms you build, Shake computes the result on the spot.</p>`,
+      <p>The basic forms in the gallery are precomputed for a 880×2400×120 panel, panel friction 0.40, resting on the ground (friction 0.4), and direction 0°. With other settings, or for forms you build, “Earthquake simulation” computes the result on the spot.</p>`,
     friction: () => `<h3>Panel-to-panel friction</h3><p>The ratio of the sideways force needed to start panels sliding to the force pressing them together. Between OSB surfaces and cut EPS faces it is about 0.3–0.5, depending on the surface and on moisture. Once sliding, the model uses 0.75 of this value.</p>`,
-    static: () => `<h3>Limit under a slowly applied push (simplified)</h3><p>A quick check that replaces the earthquake by a sideways force growing slowly and steadily, and finds the force at which panels start to move (shown as a fraction of the form’s weight).</p><p>This method is free to assume convenient clamping forces between panels, so it overrates forms that have panels held only by friction. Real earthquakes also reverse direction within fractions of a second, so going slightly beyond this value does not necessarily bring a form down. Use the Shake results above for judgements. “As JMA intensity” is the intensity at which the standard motion’s peak acceleration reaches this value.</p><p>The gallery forms are precomputed. For your own forms, press Analyse: this computer’s CPU then works out every friction, ground and direction case together with the shaking at intensities 5 Lower to 7, after which any change of the settings shows its result at once.</p>`,
+    static: () => `<h3>Limit under a slowly applied push (simplified)</h3><p>A quick check that replaces the earthquake by a sideways force growing slowly and steadily, and finds the force at which panels start to move (shown as a fraction of the form’s weight).</p><p>This method is free to assume convenient clamping forces between panels, so it overrates forms that have panels held only by friction. Real earthquakes also reverse direction within fractions of a second, so going slightly beyond this value does not necessarily bring a form down. Use the earthquake simulation results above for judgements. “As JMA intensity” is the intensity at which the standard motion’s peak acceleration reaches this value.</p><p>The gallery forms are precomputed. For your own forms, press Analyse: this computer’s CPU then works out every friction, ground and direction case together with the shaking at intensities 5 Lower to 7, after which any change of the settings shows its result at once.</p>`,
     order: () => `<h3>Assembly sequence</h3><p>The order follows one fixed site rule, applied <b>mechanically</b> and the same way for every form:</p><ol>
       <li><b>Floor:</b> all floor panels of the tier go in first.</li>
       <li><b>Walls:</b> then the walls of the tier, from the bottom up; at each height, <b>corner walls (those locking into a wall at right angles) first</b>.</li>

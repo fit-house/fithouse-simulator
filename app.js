@@ -746,7 +746,7 @@
       anaProg.hidden = false; anaBarFill.style.width = (p * 100).toFixed(1) + '%'; anaPct.textContent = Math.floor(p * 100) + '%';
       anaEta.textContent = eta != null ? T(`残り約${fmt(eta)}`, `about ${fmt(eta)} left`) : T('残り時間を見積もっています…', 'Estimating the time left…');
       anaBtnText.textContent = T('解析をやめる', 'Stop the analysis'); anaBtn.classList.add('shaking'); anaBtn.disabled = false;
-      anaNote.textContent = T(`このパソコンのCPU（${ana.pools.length}並列）で計算しています。終わった震度から順に下の表に出ます。`, `Running on this computer's CPU (${ana.pools.length} in parallel). Intensities appear in the table below as they finish.`);
+      anaNote.textContent = T('終わった震度から順に下の表に出ます。', 'Intensities appear in the table below as they finish.');
       return;
     }
     anaBtn.classList.remove('shaking'); anaProg.hidden = true;
@@ -891,7 +891,7 @@
     if (Q.job && done < 1) { ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(done * W, 0, W - done * W, H); }
     if (Q.t.length || Q.done) { const x = Q.playT / dur * W; ctx.strokeStyle = '#171717'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
     ctx.fillStyle = '#727272'; ctx.font = '20px Arimo, sans-serif';
-    ctx.fillText(T(`最大 水平${Math.round(mxH * 100)}・上下${Math.round(mxV * 100)} gal（X：赤、Y：灰、上下：青）`, `Peak ${Math.round(mxH * 100)} gal horizontal, ${Math.round(mxV * 100)} gal vertical (X red, Y grey, vertical blue)`), 8, 22);
+    ctx.fillText(T(`最大 水平${Math.round(mxH * 100)}・Z ${Math.round(mxV * 100)} gal（X：赤、Y：灰、Z：青）`, `Peak ${Math.round(mxH * 100)} gal horizontal, Z ${Math.round(mxV * 100)} gal (X red, Y grey, Z blue)`), 8, 22);
   }
   let lastTick = 0, lastDrawn = -1, lastChartDraw = 0;
   function tickQuake(now) {
@@ -921,7 +921,7 @@
     qpStatus.textContent = r.tCollapse >= 0
       ? T(`${r.tCollapse.toFixed(1)}秒の時点で、ほぞが半分以上外れたパネルが出ました（＝倒壊の始まり）。そのあとも揺れの終わりまで動きを計算して表示しています（落ちたパネルは床や地面で止まります）。ただし崩れたあとの動きは目安で、判定はほぞが外れ始めた1秒後までの値で行っています。`,
         `At ${r.tCollapse.toFixed(1)} s a panel came more than halfway out of its finger joint – the start of collapse. The motion is still computed to the end of the shaking (loose panels land on floors or the ground), but the motion after collapse is only indicative; the damage grade uses the values up to one second after that moment.`)
-      : T('計算が終わりました。スライダーで好きな時点を見られます。色は、その時点までに隣のパネルとずれた最大の量です。', 'Done. Use the slider to look at any moment. Colour shows the largest slip against neighbouring panels up to that moment.');
+      : T('計算が終わりました。スライダーで好きな時点を見られます。色は、その時点までに隣のパネルとずれた最大の量です（地面に置いた床パネルは、上に立つ壁などが動いても床自体は壊れないため、ずれは動いた側の色として表示します）。', 'Done. Use the slider to look at any moment. Colour shows the largest slip against neighbouring panels up to that moment. (a floor panel lying on the ground does not take the slip of the panels standing on it: that slip is shown on the panel that moved)');
   }
 
   // ------------------------------------------------------------------ UI update
@@ -963,7 +963,7 @@
     recChips.querySelectorAll('[data-rec]').forEach(b => { const r = recOf(b.dataset.rec); b.textContent = shortRec(r); b.title = T(`${r.name}・${r.site}（記録の計測震度 ${r.I.toFixed(2)}）`, `${recName(r)} – ${recSite(r)} (instrumental intensity ${r.I.toFixed(2)})`); b.classList.toggle('active', b.dataset.rec === state.rec); });
     shindoChips.querySelectorAll('[data-level]').forEach(b => { b.textContent = LEVELS[+b.dataset.level].label; b.classList.toggle('active', +b.dataset.level === state.level); });
     const rec = recOf(state.rec), L = LEVELS[state.level];
-    if (rec) shindoInfo.textContent = T(`標準の揺れを ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} 倍（最大 水平${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))}・上下${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal）`, `standard motion × ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} (peak ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal horizontal, ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal vertical)`);
+    if (rec) shindoInfo.textContent = T(`標準の揺れを ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} 倍（最大 水平${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))}・Z ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal）`, `standard motion × ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} (peak ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal horizontal, Z ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal)`);
   }
   function renderGradeTable() {
     gradeTable.innerHTML = '';
@@ -1088,14 +1088,15 @@
     asmVal.style.fontSize = '15px'; dimVal.style.fontSize = '15px';
     if (!stageNameInput.hidden) { /* editing name */ } else stageFormName.textContent = current ? current.title : '';
     const pp = metric.panel;
-    stageFormDim.textContent = hasParts ? T(`${n}枚 · ${current.nBodies > 1 ? current.nBodies + '個の塊' : '1つの閉じた殻'} · パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`, `${n} panels · ${current.nBodies > 1 ? current.nBodies + ' shells' : 'one closed shell'} · panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`) : T(`パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}mm`, `Panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])} mm`);
+    const nOut = !hasParts ? 0 : state.mode === 'create' ? (custom.tiled ? custom.removed.length : 0) : (() => { const f = current.sel && Store.get(current.sel.owner, current.sel.id); return f && f.data.removedParts ? f.data.removedParts.length : 0; })();
+    stageFormDim.textContent = hasParts ? T(`${n}枚 · ${nOut ? (current.nBodies > 1 ? current.nBodies + '個の塊' : '1つの殻') + `（${nOut}枚外した状態）` : current.nBodies > 1 ? current.nBodies + '個の塊' : '1つの閉じた殻'} · パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`, `${n} panels · ${nOut ? (current.nBodies > 1 ? current.nBodies + ' shells' : 'one shell') + ` (${nOut} taken out)` : current.nBodies > 1 ? current.nBodies + ' shells' : 'one closed shell'} · panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`) : T(`パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}mm`, `Panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])} mm`);
     formHelpBtn.hidden = !(state.mode === 'gallery' && current && presetKey(current.sel));
 
     buildOrderSlider.max = Math.max(0, n);
     if (state.buildStep > n) state.buildStep = n;
     buildOrderSlider.value = state.buildStep; buildCountText.textContent = `${state.buildStep} / ${n}`;
     updateSliderFill(buildOrderSlider, '#171717');
-    dirVal.textContent = `${state.direction}°` + T('（水平の揺れ2方向をこの角度だけ回す。上下の揺れはそのまま）', ' (the two horizontal components are turned by this angle; the vertical one stays)'); updateSliderFill(dirSlider, '#171717');
+    dirVal.textContent = `${state.direction}°` + T('（水平の揺れ2方向（X・Y）をこの角度だけ回す。Z方向の揺れはそのまま）', ' (the two horizontal components X and Y are turned by this angle; Z stays)'); updateSliderFill(dirSlider, '#171717');
     frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717');
     renderActions(); renderAna();
     paint();
@@ -1230,6 +1231,7 @@
   async function ensureOptimalLayout(sel) {
     const f = Store.get(sel.owner, sel.id), tag = sel.owner + '/' + sel.id;
     if (!f || !f.data || !f.data.parts || (f.data.layoutOpt || 0) >= LAYOUT_V || optimizing.has(tag)) return;
+    if (f.data.removedParts && f.data.removedParts.length) return;      // panels taken out on purpose: keep that layout as it is
     optimizing.add(tag);
     try {
       const b = f.data.preset && builtin(f.data.preset);
@@ -1367,44 +1369,60 @@
     const bodies = f && f.data && f.data.bodies ? f.data.bodies
       : (state.mode === 'create' && custom.bodies.length ? custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true }))
         : FH.partsToBodies(current.parts).map(b => ({ cubes: b.cubes, off: b.off, locked: true })));
+    const removedParts = state.mode === 'create' && custom.tiled ? custom.tiled.filter(p => custom.removed.includes(pkey(p))) : f && f.data && f.data.removedParts ? f.data.removedParts : [];
     const payload = { format: 'fithouse-v1', name: current.title || 'fithouse', panel: [state.panel.a, state.panel.t], parts: current.parts, bodies };
+    if (removedParts.length) payload.removedParts = removedParts;
     const safeName = (current.title || 'fithouse').replace(/[\\/:*?"<>|]/g, '_');
     downloadBlob(safeName + '.json', JSON.stringify(payload, null, 2), 'application/json');
   }
-  function exportOBJ() {
-    if (!A || !A.basePos) return;
-    const pos = A.basePos, lines = ['# FitHouse panels (units: mm)'];
-    let vOff = 1;
+  // DXF (AutoCAD R12, mm, 1:1): every panel is its own polyface mesh, so CAD software sees each panel as a separate
+  // object. Layers by role (floor / wall / roof) and, when a shaking result is shown, an entity colour by joint slip.
+  function exportDXF() {
+    if (!A || !A.basePos || !current || !current.parts) return;
+    const pos = A.basePos, parts = A.parts, out = [];
+    const g = (c, v) => { out.push(String(c), String(v)); };
+    const rel = state.showWeak ? quakeRel() : null, hasRel = !!(rel && rel.length === parts.length);
+    const SLIP = [[2, 8, '0-2mm'], [10, 2, '2-10mm'], [60, 30, '10-60mm'], [Infinity, 1, '60mm+']];
+    const slipCls = mm => SLIP.findIndex(c => mm <= c[0]);
+    const zFloor = Math.min(...parts.map(p => p[8]));
+    const roleOf = p => { const u = p.slice(0, 3), v = p.slice(3, 6), nz = u[0] * v[1] - u[1] * v[0]; return !nz ? 'WALL' : p[8] === zFloor ? 'FLOOR' : 'ROOF'; };
+    const LAYERS = [['FH_FLOOR', 4], ['FH_WALL', 7], ['FH_ROOF', 5]];
+    const f = v => (Math.round(v * 1000) / 1000).toString();
+    g(999, 'FitHouse panels - units: millimetres, scale 1:1, Z up. One POLYLINE polyface mesh per panel.');
+    if (hasRel) g(999, 'Entity colour = largest joint slip in the shaking shown: grey 0-2mm, yellow 2-10mm, orange 10-60mm, red over 60mm.');
+    g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(9, '$MEASUREMENT'); g(70, 1); g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'TABLES');
+    g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0.0); g(0, 'ENDTAB');
+    g(0, 'TABLE'); g(2, 'LAYER'); g(70, LAYERS.length);
+    LAYERS.forEach(([name, col]) => { g(0, 'LAYER'); g(2, name); g(70, 0); g(62, col); g(6, 'CONTINUOUS'); });
+    g(0, 'ENDTAB'); g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'ENTITIES');
     A.order.forEach((pi, n) => {
-      lines.push(`g panel_${n + 1}`);
+      const p = parts[pi], layer = 'FH_' + roleOf(p);
+      const vid = new Map(), verts = [], tris = [];
       for (let k = 0; k < NV; k++) {
-        const i = 3 * (n * NV + k);
-        lines.push(`v ${(pos[i] * 1000).toFixed(2)} ${(-pos[i + 2] * 1000).toFixed(2)} ${(pos[i + 1] * 1000).toFixed(2)}`);
+        const i = 3 * (n * NV + k), x = pos[i] * 1000, y = -pos[i + 2] * 1000, z = pos[i + 1] * 1000;
+        const key = f(x) + ',' + f(y) + ',' + f(z);
+        let id = vid.get(key); if (id == null) { id = verts.length; vid.set(key, id); verts.push([x, y, z]); }
+        if (k % 3 === 2) { const t = [vid.get(keyAt(n, k - 2)), vid.get(keyAt(n, k - 1)), id]; if (t[0] !== t[1] && t[1] !== t[2] && t[0] !== t[2]) tris.push(t); }
       }
-      for (let k = 0; k < NV; k += 3) lines.push(`f ${vOff + k} ${vOff + k + 1} ${vOff + k + 2}`);
-      vOff += NV;
+      // hide the diagonals of flat faces: an edge shared with a coplanar triangle is drawn invisible
+      const nrm = tris.map(([a, b, c]) => { const A1 = verts[a], B1 = verts[b], C1 = verts[c], u = [B1[0] - A1[0], B1[1] - A1[1], B1[2] - A1[2]], v = [C1[0] - A1[0], C1[1] - A1[1], C1[2] - A1[2]], w = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...w) || 1; return w.map(x => x / l); });
+      const edges = new Map();
+      tris.forEach((t, ti) => { for (let e = 0; e < 3; e++) { const a = t[e], b = t[(e + 1) % 3], k = Math.min(a, b) + ',' + Math.max(a, b); (edges.get(k) || edges.set(k, []).get(k)).push(ti); } });
+      const hidden = (t, ti, e) => { const a = t[e], b = t[(e + 1) % 3]; return (edges.get(Math.min(a, b) + ',' + Math.max(a, b)) || []).some(tj => tj !== ti && nrm[tj][0] * nrm[ti][0] + nrm[tj][1] * nrm[ti][1] + nrm[tj][2] * nrm[ti][2] > 0.9999); };
+      g(0, 'POLYLINE'); g(8, layer); if (hasRel) g(62, SLIP[slipCls(rel[pi])][1]); g(66, 1); g(10, 0); g(20, 0); g(30, 0); g(70, 64); g(71, verts.length); g(72, tris.length);
+      verts.forEach(v => { g(0, 'VERTEX'); g(8, layer); g(10, f(v[0])); g(20, f(v[1])); g(30, f(v[2])); g(70, 192); });
+      tris.forEach((t, ti) => {
+        g(0, 'VERTEX'); g(8, layer); g(10, 0); g(20, 0); g(30, 0); g(70, 128);
+        for (let e = 0; e < 3; e++) g(71 + e, (hidden(t, ti, e) ? -1 : 1) * (t[e] + 1));
+      });
+      g(0, 'SEQEND'); g(8, layer);
     });
+    g(0, 'ENDSEC'); g(0, 'EOF');
+    function keyAt(nn, k) { const i = 3 * (nn * NV + k); return f(pos[i] * 1000) + ',' + f(-pos[i + 2] * 1000) + ',' + f(pos[i + 1] * 1000); }
     const safeName = (current.title || 'fithouse').replace(/[\\/:*?"<>|]/g, '_');
-    downloadBlob(safeName + '.obj', lines.join('\n'), 'text/plain');
-  }
-  function exportSTL() {
-    if (!A || !A.basePos) return;
-    const pos = A.basePos, lines = ['solid fithouse'];
-    for (let i = 0; i < pos.length; i += 9) {
-      const ax = pos[i] * 1000, ay = -pos[i + 2] * 1000, az = pos[i + 1] * 1000;
-      const bx = pos[i + 3] * 1000, by = -pos[i + 5] * 1000, bz = pos[i + 4] * 1000;
-      const cx = pos[i + 6] * 1000, cy = -pos[i + 8] * 1000, cz = pos[i + 7] * 1000;
-      const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
-      lines.push(`facet normal ${nx.toFixed(6)} ${ny.toFixed(6)} ${nz.toFixed(6)}`, 'outer loop',
-        `vertex ${ax.toFixed(3)} ${ay.toFixed(3)} ${az.toFixed(3)}`,
-        `vertex ${bx.toFixed(3)} ${by.toFixed(3)} ${bz.toFixed(3)}`,
-        `vertex ${cx.toFixed(3)} ${cy.toFixed(3)} ${cz.toFixed(3)}`, 'endloop', 'endfacet');
-    }
-    lines.push('endsolid fithouse');
-    const safeName = (current.title || 'fithouse').replace(/[\\/:*?"<>|]/g, '_');
-    downloadBlob(safeName + '.stl', lines.join('\n'), 'model/stl');
+    downloadBlob(safeName + '.dxf', out.join('\r\n') + '\r\n', 'application/dxf');
   }
   function actionBtn(label, fn, cls, title) { const b = document.createElement('button'); b.className = 'tool-pill' + (cls ? ' ' + cls : ''); b.textContent = label; if (title) b.title = title; b.addEventListener('click', fn); return b; }
   let confirmDelete = false, confirmDelTimer = null;
@@ -1422,15 +1440,14 @@
       const f = sel && Store.get(sel.owner, sel.id);
       if (f) {
         stageActions.appendChild(actionBtn(T('名前を変更', 'Rename'), showRename));
-        stageActions.appendChild(actionBtn(T('形を編集', 'Edit form'), () => openEditor({ name: formTitle(f), parts: f.data.parts, bodies: f.data.bodies, id: f.id, owner: f.owner })));
-        stageActions.appendChild(actionBtn(T('複製', 'Duplicate'), () => openEditor({ name: formTitle(f) + T(' のコピー', ' (copy)'), parts: f.data.parts, bodies: f.data.bodies, id: null })));
+        stageActions.appendChild(actionBtn(T('形を編集', 'Edit form'), () => openEditor({ name: formTitle(f), parts: f.data.parts, bodies: f.data.bodies, removedParts: f.data.removedParts, id: f.id, owner: f.owner })));
+        stageActions.appendChild(actionBtn(T('複製', 'Duplicate'), () => openEditor({ name: formTitle(f) + T(' のコピー', ' (copy)'), parts: f.data.parts, bodies: f.data.bodies, removedParts: f.data.removedParts, id: null })));
         stageActions.appendChild(delBtn(() => Store.remove(f)));
       }
     }
     if (state.mode === 'gallery' || custom.tiled) {
       stageActions.appendChild(actionBtn('JSON', exportJSON, null, T('JSON形式で保存', 'Export as JSON')));
-      stageActions.appendChild(actionBtn('OBJ', exportOBJ, null, T('OBJ形式（3Dメッシュ）で書き出す', 'Export as OBJ mesh')));
-      stageActions.appendChild(actionBtn('STL', exportSTL, null, T('STL形式（3Dプリント・CAD用）で書き出す', 'Export as STL mesh')));
+      stageActions.appendChild(actionBtn('DXF', exportDXF, null, T('DXF形式で書き出す（実寸・mm、パネル1枚ずつ独立。揺らした結果があれば、ずれの大きさで色分け）', 'Export as DXF (full size in mm, every panel a separate object; coloured by joint slip when a shaking result is shown)')));
     }
   }
   function showRename() {
@@ -1462,6 +1479,8 @@
       const panel = Array.isArray(obj.panel) && obj.panel.length === 2 && Number.isFinite(obj.panel[0]) && Number.isFinite(obj.panel[1]) ? obj.panel : [state.panel.a, state.panel.t];
       const data = { name, parts, panel };
       if (Array.isArray(obj.bodies)) data.bodies = obj.bodies;
+      if (Array.isArray(obj.removedParts) && obj.removedParts.every(p => Array.isArray(p) && p.length >= 10 && p.every(Number.isFinite)))
+        data.removedParts = obj.removedParts.map(p => p.length >= 13 ? p.slice(0, 13) : [...p.slice(0, 10), ...FH.partOff(p)]);
       const r = await Store.save(null, data);
       await selectForm({ kind: 'saved', id: r.id, owner: r.owner });
     } catch (e) {
@@ -1470,7 +1489,7 @@
   });
 
   // ------------------------------------------------------------------ create mode (blocks on the lattice, several bodies)
-  const custom = { id: null, owner: null, bodies: [], active: 0, history: [], future: [], pendingNew: false, tiled: null };
+  const custom = { id: null, owner: null, bodies: [], active: 0, history: [], future: [], pendingNew: false, tiled: null, removed: [], removeMode: false };
   // block colours by tiling check: blue = panels can close it, red = they cannot, wood = still checking
   const STATUS_COL = { ok: 0x4f86e8, ng: 0xeb4721, overlap: 0xf2c230, checking: 0xd8b98f, unknown: 0xb9b4bf };
   const blockMats = {};
@@ -1571,9 +1590,11 @@
   function snapshotBodies() { return custom.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base })); }
   function pushHistory() { custom.history.push({ bodies: snapshotBodies(), active: custom.active }); if (custom.history.length > 100) custom.history.shift(); custom.future = []; updateHistoryBtns(); }
   function restoreSnap(h) { custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base })); custom.active = h.active; customChanged(); }
-  function undo() { if (!custom.history.length) return; custom.future.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.history.pop()); updateHistoryBtns(); }
-  function redo() { if (!custom.future || !custom.future.length) return; custom.history.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.future.pop()); updateHistoryBtns(); }
-  function updateHistoryBtns() { const u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn'); if (u) u.disabled = !custom.history.length; if (r) r.disabled = !(custom.future && custom.future.length); }
+  function undo() {
+    if (custom.tiled && custom.removed.length) { stopShake(); custom.removed.pop(); showTiled(); return; }   // after taking panels out, undo puts the last one back
+    if (!custom.history.length) return; custom.future.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.history.pop()); updateHistoryBtns(); }
+  function redo() { if (!custom.future || !custom.future.length || (custom.tiled && custom.removed.length)) return; custom.history.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.future.pop()); updateHistoryBtns(); }
+  function updateHistoryBtns() { const u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn'); if (u) u.disabled = !custom.history.length && !(custom.tiled && custom.removed.length); if (r) r.disabled = !(custom.future && custom.future.length); }
 
   function surfaceCount(b) { return FH.surfaceOf([...b.cubes].map(s => s.split(',').map(Number))).size; }
   function updateTileBtn() {
@@ -1598,8 +1619,8 @@
       const nW = (K.wallV || 0) + (K.wallH || 0), nR = (K.span || 0) + (K.one || 0) + (K.hang || 0);
       const kTxt = custom.bodies.some(b => b.kinds) ? T(`構造的に最も強い並べ方を選びました：壁パネル${nW}枚のうち${K.wallV || 0}枚が縦向き` + (nR ? `、天井・屋根パネル${nR}枚のうち${K.span || 0}枚が両端（または両側）を壁で支持` + ((K.one || 0) + (K.hang || 0) ? `（残り${(K.one || 0) + (K.hang || 0)}枚は片側または摩擦のみで支持。この形では、どの並べ方でもこれ以上は両端で支えられません）` : '') : '') + '。',
         `Strongest layout chosen: ${K.wallV || 0} of ${nW} wall panels stand upright` + (nR ? `, ${K.span || 0} of ${nR} roof/ceiling panels rest on walls at both ends (or sides)` + ((K.one || 0) + (K.hang || 0) ? ` (the other ${(K.one || 0) + (K.hang || 0)} rest on one side or on friction only – no layout of this form does better)` : '') : '') + '. ') : '';
-      const nO = A && A.overlapCells ? A.overlapCells.length : 0; createStatus.textContent = kTxt + (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away. `) : '') + T(`割り付け完了：パネル ${custom.tiled.length} 枚` + (nb > 1 ? `（${nb}個の塊）` : '') + '。閉じた殻には必ず小さな欠けが2か所できます。形をクリックするとブロック表示に戻り、形を直せます（割り付けはやり直しになります）。',
-      `Layout complete: ${custom.tiled.length} panels` + (nb > 1 ? ` in ${nb} shells` : '') + '. Every closed shell always has two small notches at its corners. Click the form to go back to blocks and edit it (the layout will be redone).'); return; }
+      const nO = A && A.overlapCells ? A.overlapCells.length : 0; createStatus.textContent = kTxt + (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away. `) : '') + T(`割り付け完了：パネル ${custom.tiled.length} 枚` + (nb > 1 ? `（${nb}個の塊）` : '') + (custom.removed.length ? `、うち${custom.removed.length}枚を外しています` : '') + '。閉じた殻には必ず小さな欠けが2か所できます。形をクリックするとブロック表示に戻り、形を直せます（割り付けはやり直しになります）。',
+      `Layout complete: ${custom.tiled.length} panels` + (nb > 1 ? ` in ${nb} shells` : '') + (custom.removed.length ? `, ${custom.removed.length} taken out` : '') + '. Every closed shell always has two small notches at its corners. Click the form to go back to blocks and edit it (the layout will be redone).'); return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
     const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
     const nOk = st.filter(x => x.status === 'ok').length, ng = st.filter(x => x.status === 'ng'), nChk = st.filter(x => x.status === 'checking').length;
@@ -1616,11 +1637,59 @@
     createStatus.textContent = head + T(` 表面 ${F} マス・パネル約 ${Math.round(F / 3)} 枚` + (nb > 1 ? `・${nb}個の塊` : '') + '。' + (custom.pendingNew ? ' 次にクリックした場所から、別の塊を積み始めます。' : ''),
       ` Surface ${F} cells, about ${Math.round(F / 3)} panels` + (nb > 1 ? `, ${nb} shells` : '') + '.' + (custom.pendingNew ? ' Your next click starts a separate shell.' : ''));
   }
+  // ---- taking panels out after the layout: custom.tiled keeps every panel, custom.removed the keys of those taken out
+  const pkey = p => p.join(',');
+  function shownParts() {
+    if (!custom.tiled) return null;
+    const R = new Set(custom.removed);
+    return R.size ? custom.tiled.filter(p => !R.has(pkey(p))) : custom.tiled;
+  }
+  function showTiled() {        // show the laid-out panels that are still in place, with the analysis hooked to exactly them
+    const shown = shownParts(); if (!shown) return;
+    current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null };
+    showParts(shown, { keepOrigin: true, keepCamera: true });
+    current.provider = makeProvider(null, () => anaTable(shown));
+    if (blockGroup) blockGroup.visible = false;
+    refreshCreateStatus(); updateUI(); updateRemoveUI(); updateHistoryBtns();
+  }
+  const removeBox = $('removeBox'), removeModeBtn = $('removeModeBtn'), removeUndoBtn = $('removeUndoBtn'), removeAllBtn = $('removeAllBtn'), removeInfo = $('removeInfo');
+  function updateRemoveUI() {
+    const on = state.mode === 'create' && !!custom.tiled;
+    removeBox.hidden = !on; if (!on) custom.removeMode = false;
+    removeUndoBtn.textContent = T('1枚戻す', 'Put one back'); removeAllBtn.textContent = T('すべて戻す', 'Put all back');
+    if (!on) { removeModeBtn.textContent = T('パネルを外す：オフ', 'Take out panels: off'); removeModeBtn.classList.remove('active'); return; }
+    const nR = custom.removed.length, nS = custom.tiled.length - nR;
+    removeModeBtn.textContent = custom.removeMode ? T('パネルを外す：オン', 'Take out panels: on') : T('パネルを外す：オフ', 'Take out panels: off');
+    removeModeBtn.classList.toggle('active', custom.removeMode); removeModeBtn.setAttribute('aria-pressed', String(custom.removeMode));
+    removeUndoBtn.disabled = !nR; removeAllBtn.disabled = !nR;
+    removeInfo.textContent = (nR ? T(`外したパネル：${nR}枚（残り${nS}枚）。いまの形で揺らしたり解析したりできます。`, `Panels taken out: ${nR} (${nS} left). Shake or analyse the form as it is now.`) : '')
+      + (custom.removeMode ? T('外したいパネルをクリックしてください（オンの間は、形をクリックしてもブロック表示に戻りません）。', 'Click a panel to take it out (while this is on, clicking the form does not go back to blocks).')
+        : nR ? '' : T('オンにして外したいパネルをクリックすると、そのパネルがない状態で解析できます。', 'Turn this on and click panels to analyse the form without them.'));
+  }
+  function takeOutPanel(hit) {
+    if (!A || !A.order || hit.faceIndex == null) return;
+    const n = Math.floor(hit.faceIndex * 3 / NV), pi = A.order[n], part = pi != null ? A.parts[pi] : null;
+    if (!part) return;
+    const shown = shownParts(); if (shown.length <= 1) return;
+    const zLow = ps => Math.min(...ps.map(q => Math.min(...FH.partCells(q).map(c => c[2]))));
+    const rest = shown.filter(q => q !== part);
+    if (zLow(rest) > zLow(custom.tiled)) {     // the form would float: the panels left would be analysed as if they stood on the ground
+      removeInfo.textContent = T('地面に接しているパネルをすべて外すことはできません（残りの形が宙に浮いてしまうため）。', 'You cannot take out every panel that touches the ground (the rest would float in the air).');
+      return;
+    }
+    stopShake(); stopBatch();
+    custom.removed.push(pkey(part));
+    showTiled(); updateSaveBtn();
+  }
+  removeModeBtn.addEventListener('click', () => { custom.removeMode = !custom.removeMode; updateRemoveUI(); });
+  removeUndoBtn.addEventListener('click', () => { if (!custom.removed.length) return; stopShake(); custom.removed.pop(); showTiled(); });
+  removeAllBtn.addEventListener('click', () => { if (!custom.removed.length) return; stopShake(); custom.removed = []; showTiled(); });
+
   function customChanged(keepTiles) {
-    if (!keepTiles) custom.tiled = null; stopBatch();
+    if (!keepTiles) { custom.tiled = null; custom.removed = []; custom.removeMode = false; } stopBatch();
     clearAssembly(); renderBlocks(); blockGroup.visible = !custom.tiled; state.buildStep = 0;
     current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null, provider: null };
-    updateSaveBtn(); refreshCreateStatus(); updateUI(); scheduleCheck();
+    updateSaveBtn(); refreshCreateStatus(); updateUI(); scheduleCheck(); updateRemoveUI();
   }
 
   function pickBlock(e) {
@@ -1751,7 +1820,10 @@
       const rect = canvas.getBoundingClientRect();
       const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
-      if (!raycaster.intersectObject(A.mesh, false).length) return;
+      let hits = raycaster.intersectObject(A.mesh, false);
+      if (state.sectionCut) hits = hits.filter(h => clipPlane.distanceToPoint(h.point) >= -1e-4);   // only what is visible in the section view
+      if (!hits.length) return;
+      if (custom.removeMode) { takeOutPanel(hits[0]); return; }
       custom.tiled = null; customChanged(); refreshCreateStatus(T('ブロック表示に戻しました。形を直したら、もう一度「パネルを割り付ける」を押してください（変えていない塊はそのまま使います）。', 'Back to blocks. After editing, press “Lay out panels” again (shells you did not change are reused).')); return;
     }
     const pk = pickBlock(e); if (!pk) return;
@@ -1841,12 +1913,8 @@
       // overlaps between different shells are refused; overlapping corners inside one shell are shown instead
       const ov = FH.realOverlap(parts, metric) - bodies.reduce((s, b, bi) => s + FH.realOverlap(parts.filter(p => p[9] === bi), metric), 0);
       if (ov > 1) { refreshCreateStatus(T(`塊どうしのパネルが実寸で重なってしまいます（約${(ov / 1e6).toFixed(3)}リットル）。塊の位置を少し離してください。`, `Panels of different shells overlap at full size (about ${(ov / 1e6).toFixed(3)} litres). Move the shells a little further apart.`)); return; }
-      custom.tiled = parts; custom.bodies = bodies;
-      current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null };
-      showParts(parts, { keepOrigin: true, keepCamera: true });
-      current.provider = makeProvider(null, () => anaTable(parts));
-      blockGroup.visible = false; renderBlocks(); blockGroup.visible = false;
-      refreshCreateStatus(); updateUI();
+      custom.tiled = parts; custom.bodies = bodies; custom.removed = []; custom.removeMode = false;
+      showTiled(); renderBlocks(); blockGroup.visible = false;
     } catch (err) { refreshCreateStatus(T('割り付けを実行できませんでした：', 'Could not run the layout: ') + engineError(err)); }
     finally { tileBtn.disabled = false; tileBusy = false; tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels'); updateTileBtn(); }
   }
@@ -1868,6 +1936,8 @@
   function openEditor(src) {
     // src: {name, parts, bodies?, id}
     custom.id = src.id; custom.owner = src.owner || null; custom.name = src.name || ''; custom.history = []; custom.future = []; custom.pendingNew = false; custom.active = 0;
+    const removedParts = Array.isArray(src.removedParts) ? src.removedParts : [];
+    if (src.parts && removedParts.length) src = Object.assign({}, src, { parts: src.parts.concat(removedParts) });   // the full layout; the taken-out panels are hidden again below
     if (src.bodies && src.bodies.length) {
       custom.bodies = src.bodies.map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off.slice(), locked: b.locked !== false, base: null }));
       if (src.parts) { const pb = FH.partsToBodies(src.parts); if (pb.length === custom.bodies.length) pb.forEach((b, i) => { custom.bodies[i].base = b.parts; custom.bodies[i].off = b.off; }); }
@@ -1876,6 +1946,7 @@
     } else custom.bodies = [];
     custom.bodies.forEach(seedOverlapCache);
     custom.tiled = src.parts && custom.bodies.every(b => b.base) ? src.parts.slice() : null;
+    custom.removed = custom.tiled ? removedParts.map(pkey) : []; custom.removeMode = false;
     enterCreate(true); updateHistoryBtns();
   }
 
@@ -1910,13 +1981,8 @@
     centerCreateGroup();
     const tiled = custom.tiled;
     customChanged(true);
-    if (tiled) {
-      current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null };
-      showParts(tiled, { keepOrigin: true, keepCamera: true });
-      current.provider = makeProvider(null, () => anaTable(tiled));
-      blockGroup.visible = false; refreshCreateStatus(); updateUI();
-    }
-    updateSaveBtn(); updateBrushLabels();
+    if (tiled) showTiled();
+    updateSaveBtn(); updateBrushLabels(); updateRemoveUI();
   }
   function enterGallery() {
     state.mode = 'gallery'; stopShake(); stopBuildPlay(); resetConfirmDelete();
@@ -1952,11 +2018,12 @@
     const name = formNameInput.value.trim() || T('名前のない形', 'Untitled form');
     custom.name = name;
     const data = {
-      name, parts: custom.tiled, panel: [state.panel.a, state.panel.t],
+      name, parts: shownParts(), panel: [state.panel.a, state.panel.t],
       bodies: custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true })),
     };
     if (custom.bodies.every(b => b.optimized)) data.layoutOpt = LAYOUT_V;
-    { const tb = anaTables.get(anaKeyOf(custom.tiled)); if (tb) data.analysis = { [panelKey()]: { sig: partsSig(custom.tiled), T: compactT(tb) } }; }
+    if (custom.removed.length) { const R = new Set(custom.removed); data.removedParts = custom.tiled.filter(p => R.has(pkey(p))); }   // taken-out panels, so “Edit form” can put them back
+    { const sp = shownParts(), tb = anaTables.get(anaKeyOf(sp)); if (tb) data.analysis = { [panelKey()]: { sig: partsSig(sp), T: compactT(tb) } }; }
     const prev = custom.id ? Store.get(custom.owner, custom.id) : null;
     if (prev) data.createdAt = prev.data.createdAt;
     saveFormBtn.disabled = true; saveFormBtn.textContent = T('保存中…', 'Saving…');
@@ -1998,7 +2065,7 @@
       leftPanelBadge.textContent = T(`${a}mm 格子`, `${a} mm grid`); updateBrushLabels();
       centerCreateGroup();
       const tiled = custom.tiled; customChanged(true);
-      if (tiled) { current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null }; showParts(tiled, { keepOrigin: true, keepCamera: true }); current.provider = makeProvider(null, () => anaTable(tiled)); blockGroup.visible = false; updateUI(); }
+      if (tiled) showTiled();
     }
     showPanelInfo();
   }
@@ -2052,7 +2119,12 @@
   canvas.addEventListener('pointerup', e => {
     isDragging = false; const wasPan = panning; panning = false;
     const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
-    if (state.mode === 'create' && moved < 6 && e.button === 0 && !wasPan) { stopShake(); placeAt(e, e.altKey); updateGhost(e); }
+    if (state.mode === 'create' && moved < 6 && e.button === 0 && !wasPan) {
+      const wasMoving = !!(A && A.posed) || !!Q.job;                 // the panels on screen are displaced: this click only stops the playback
+      stopShake();
+      if (!(wasMoving && custom.tiled && custom.removeMode)) placeAt(e, e.altKey);
+      updateGhost(e);
+    }
   });
   canvas.addEventListener('pointercancel', () => { isDragging = false; panning = false; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
@@ -2168,6 +2240,8 @@
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。「3マス単位に揃える」をオンにすると3マスごとに揃います。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
       <li>「＋ 別の塊として積む」を押すと、次のクリックから別の閉じた殻（塊）を積み始めます。</li>
+      <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「揺らす」で計算できます（「1枚戻す」「すべて戻す」で元に戻せます。保存すると外した状態も記録されます）。</li>
+      <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれます。揺らした結果を表示していれば、ずれの大きさで色分けされます。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「揺らす」で地震の揺れを試せます。</li></ul>`,
     colors: () => `<h3>青と赤の意味</h3><p>ブロックを置く前にかざした段階で、置いたあとの形を自動で調べます。</p><ul>
       <li><b style="color:#4f86e8">青</b>：同じパネルだけで、カットせず、重ならずに、閉じた殻として組める形です。</li>
@@ -2203,7 +2277,7 @@
       <li>模型や実物での振動実験による確認はまだしていません。実際に建てる前には、構造の専門家による確認と実験が必要です。</li></ul>`,
     records: () => `<h3>入力する揺れ</h3><p>特定の地震の記録ではなく、建築の耐震設計で使う標準的な揺れを1種類作って使っています。</p><ul>
       <li>揺れの周期ごとの強さ（加速度応答スペクトル）を、建築基準法の告示（平成12年建設省告示第1461号）の設計用スペクトルの形に合わせています（ずれ15%以内）。</li>
-      <li>水平2方向（X・Y）と上下方向（縦揺れ）の3方向に、それぞれ別々の揺れを同時に入れます。長さは30秒で、3秒かけて強まり、15秒まで強く揺れ、その後おさまります。</li>
+      <li>水平2方向（X・Y）と上下方向（Z、縦揺れ）の3方向に、それぞれ別々の揺れを同時に入れます。長さは30秒で、3秒かけて強まり、15秒まで強く揺れ、その後おさまります。</li>
       <li>上下方向：建築基準法には上下動の設計用スペクトルがないため、欧州の耐震規準（Eurocode 8、EN 1998-1 3.2.2.3、タイプ1）の上下動スペクトルの形を使い、短い周期の揺れを多く含むようにしています。強さは水平の2/3（日本の実務で慣用の比。観測記録でも上下動の最大加速度は水平の1/2〜2/3程度）に合わせています。最大加速度は水平のおよそ0.65倍です。</li>
       <li>この揺れの大きさを一様に拡大・縮小し、気象庁の「計測震度の算出方法」で計算した値が、選んだ震度の真ん中になるようにしています（計測震度は3方向の揺れから計算します）。</li></ul>
       <p>同じ震度でも、実際の地震では揺れ方（周期や続く時間）が地震ごとに違い、結果も変わります。この標準の揺れは、そうした個別の違いを除いて、震度だけで形どうしを比べるためのものです。</p>`,
@@ -2248,6 +2322,8 @@
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Turn on “Snap to 3-cell grid” to place them every three cells. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
       <li>“+ Start a separate shell” makes your next click begin a new, separate closed shell.</li>
+      <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Put one back” / “Put all back” undo this; saving keeps the panels taken out).</li>
+      <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, coloured by joint slip when a shaking result is shown.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use Shake on the right to test the form in an earthquake.</li></ul>`,
     colors: () => `<h3>What blue and red mean</h3><p>As soon as you hover over a spot, the page checks the shape you would get by placing the block there.</p><ul>
       <li><b style="color:#4f86e8">Blue</b>: the shape can be closed with this single panel type – no cutting and no overlaps.</li>
@@ -2343,7 +2419,7 @@
     window.FH_I18N.apply(l);
     langBtn.textContent = l === 'en' ? '日本語' : 'EN';
     snapBtn.textContent = snapLabel(); addBodyBtn.textContent = addBodyLabel();
-    updateBrushLabels(); updateSaveBtn(); updateTileBtn(); closeHelp();
+    updateBrushLabels(); updateSaveBtn(); updateTileBtn(); updateRemoveUI(); closeHelp();
     { const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`; }
     if (state.mode === 'gallery') { leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery'); stageHint.textContent = T('ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大', 'Drag to orbit · Shift+drag to pan · scroll to zoom'); buildGallery(); if (current && current.sel) { const f = Store.get(current.sel.owner, current.sel.id); if (f) current.title = formTitle(f); } }
     else { if (current && !custom.name && /^(オリジナル形状|Custom form)$/.test(current.title || '')) current.title = T('オリジナル形状', 'Custom form');

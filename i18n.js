@@ -130,6 +130,9 @@
     '閉じる': 'Close',
     '全部の震度を計算する': 'Compute every intensity',
     '解析する': 'Analyse',
+    'パネルを外す：オフ': 'Take out panels: off',
+    '1枚戻す': 'Put one back',
+    'すべて戻す': 'Put all back',
     '解析の進み具合': 'Analysis progress',
     '入力する揺れについて': 'About the ground motion',
   };

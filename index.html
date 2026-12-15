@@ -961,6 +961,12 @@
   .ana-meta { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--ink-caption); font-variant-numeric: tabular-nums; }
   .ana-meta #anaPct { color: var(--ink-primary); font-size: 14px; }
   .ana-note { margin: 0; }
+  .remove-box { display: flex; flex-direction: column; gap: 6px; }
+  .remove-box[hidden] { display: none; }
+  .remove-row { display: flex; gap: 6px; }
+  .remove-row .ghost-btn { flex: 1; }
+  #removeModeBtn.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  .remove-info { margin: 0; }
   .note-head { font-weight: 700; color: var(--ink-primary); }
   .note-more { margin-top: 6px; }
   .note-more summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--ink-caption); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--bg-card); border: 1px solid var(--border-light); user-select: none; }
@@ -1128,6 +1134,16 @@
         <p class="create-hint">使い方 <button class="help-btn" data-help="create" aria-label="つくるの使い方">?</button>　色の意味 <button class="help-btn" data-help="colors" aria-label="青と赤の意味">?</button></p>
 
         <p class="create-hint" id="createStatus">表面 0 マス</p>
+
+        <!-- after the layout: take panels out one by one and analyse what is left -->
+        <div class="remove-box" id="removeBox" hidden>
+          <button class="ghost-btn" id="removeModeBtn" aria-pressed="false">パネルを外す：オフ</button>
+          <div class="remove-row">
+            <button class="ghost-btn" id="removeUndoBtn">1枚戻す</button>
+            <button class="ghost-btn" id="removeAllBtn">すべて戻す</button>
+          </div>
+          <p class="create-hint remove-info" id="removeInfo"></p>
+        </div>
 
 
         <button class="ghost-btn save-btn" id="saveFormBtn">保存する</button>

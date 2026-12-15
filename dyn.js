@@ -44,7 +44,7 @@
     g: 9.80665
   };
 
-  const MODEL_VER = 'v5-vertical';   // standard motion with a vertical component (2026-12-16)
+  const MODEL_VER = 'v6-floor-slip';   // v5: vertical component (2026-12-16); v6: floors do not take the slip of panels standing on them
 
   // ------------------------------------------------------------------ model
   function buildModel(parts, M, opt) {
@@ -196,8 +196,11 @@
     let kPt = (opt.uniformKn ? opt.kn : 1 / cFace) * coreArea / 16;
     const wPt = 2 * (Math.sqrt(1 + opt.xi * opt.xi) - opt.xi) / (dt / 0.35);
     kPt = Math.min(kPt, wPt * wPt * mMin / 16);
+    // floor panels: horizontal panels lying on the ground. Joint slip next to them is shown on the panel that moved
+    // (the wall or the other panel), not on the floor, which stays on the ground (see simulate: maxRel)
+    const floor = new Uint8Array(n); for (let i = 0; i < n; i++) floor[i] = onGround[i] && nAx[i] === 2 ? 1 : 0;
     const coll = { boxC, boxH, spts, excl, onGround, skipGroundPt, k: kPt, c: 2 * opt.xi * Math.sqrt(kPt * mMin / 4), ks: kPt * opt.ksRatio };
-    return { n, nc, mass, com, I0, I0inv, ca, cb, cax, area, ra, rb, kN, kS, cN, cS, fy: fyP, clr, face, mat, tE, screws, zg: zmin, dt, dtCrit, opt, t: M.t / 1000, coll };
+    return { n, nc, mass, com, I0, I0inv, ca, cb, cax, area, ra, rb, kN, kS, cN, cS, fy: fyP, clr, face, mat, tE, screws, zg: zmin, dt, dtCrit, opt, t: M.t / 1000, coll, floor };
   }
 
   function inv3(m) {
@@ -219,7 +222,7 @@
   function simulate(model, ground, dur, opts) {
     opts = opts || {};
     const { n, nc, mass, com, I0, I0inv, ca, cb, cax, ra, rb, kN, kS, cN, cS, zg, opt } = model;
-    const fyA = model.fy, clr = model.clr, face = model.face;
+    const fyA = model.fy, clr = model.clr, face = model.face, floorP = model.floor;
     const dp = new Float64Array(nc);              // permanent crushing at each contact point (m)
     let maxCrush = 0;
     const SC = model.screws || { n: 0 }, scDead = new Uint8Array(SC.n || 0), scP = new Float64Array(4 * (SC.n || 0)); let screwsBroken = 0;   // plastic slip: shear xyz, axial
@@ -232,6 +235,7 @@
     const fs = new Float64Array(3 * nc), slide = new Uint8Array(nc);
     const fn = new Float64Array(nc);
     const maxRel = new Float64Array(n);           // max relative displacement at the joints of each panel during the shaking (m)
+    const relK = opts.contactRel ? new Float64Array(nc) : null;   // diagnostics: per contact point
     const d0 = new Float64Array(3 * nc);          // joint offsets when the shaking starts (after settling under self weight)
     let based = false, maxSettle = 0;
     let maxJoint = 0, maxSlide = 0, maxUplift = 0, maxPress = 0, tCollapse = -1, jointLim = opts.jointLimit || model.t / 2;
@@ -395,7 +399,12 @@
             if (gap - d0[k3 + 2] > maxUplift) maxUplift = gap - d0[k3 + 2];
           } else {
             const ex = dx - d0[k3], ey = dy - d0[k3 + 1], ez = dz - d0[k3 + 2], rel = Math.sqrt(ex * ex + ey * ey + ez * ez);
-            if (rel > maxRel[a]) maxRel[a] = rel; if (rel > maxRel[b]) maxRel[b] = rel;
+            // per-panel slip (the weak-point colour): a floor lying on the ground does not take the slip of the panel
+            // standing on it; between two floors (tiles sliding on the ground) it counts for neither
+            const fa = floorP && floorP[a], fb = floorP && floorP[b];
+            if (!fa && rel > maxRel[a]) maxRel[a] = rel;
+            if (!fb && rel > maxRel[b]) maxRel[b] = rel;
+            if (relK && rel > relK[k]) relK[k] = rel;
             if (rel > maxJoint) maxJoint = rel;
             const tot = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (tot > jointLim && tCollapse < 0) tCollapse = time;
@@ -509,7 +518,7 @@
       }
     }
     const resJoint = frozen ? resFrozen : residual();
-    return { frames, fps, dt, maxRel, maxJoint, resJoint, maxSlide, maxUplift, maxPress, maxCrush, crushArr: dp, screwsBroken, screwsTotal: SC.n || 0, tCollapse, collapsed: tCollapse >= 0, fixedGround, settleJoint: maxSettle };
+    return { frames, fps, dt, maxRel, relK, maxJoint, resJoint, maxSlide, maxUplift, maxPress, maxCrush, crushArr: dp, screwsBroken, screwsTotal: SC.n || 0, tCollapse, collapsed: tCollapse >= 0, fixedGround, settleJoint: maxSettle };
   }
 
   // damage grade from the response (joint = relative displacement between touching panels, metres)

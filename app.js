@@ -24,15 +24,15 @@
   const panelShortVal = $('panelShortVal'), panelGridVal = $('panelGridVal'), panelPopBadge = $('panelPopBadge'), panelNote = $('panelNote');
   const fixToggleBtn = $('fixToggleBtn'), sectionToggleBtn = $('sectionToggleBtn'), weakToggleBtn = $('weakToggleBtn'), resetViewBtn = $('resetViewBtn');
   const buildOrderSlider = $('buildOrderSlider'), buildCountText = $('buildCountText'), playBuildBtn = $('playBuildBtn'), playIcon = $('playIcon');
-  const verdictBadge = $('verdictBadge'), gaugeArc = $('gaugeArc'), gaugeDot = $('gaugeDot'), lambdaVal = $('lambdaVal'), verdictText = $('verdictText'), gaugeSub = $('gaugeSub');
+  const verdictBadge = $('verdictBadge'), gaugeArc = $('gaugeArc'), gaugeDot = $('gaugeDot'), lambdaVal = $('lambdaVal'), verdictText = noteBox($('verdictText')), gaugeSub = $('gaugeSub');
   const partCountVal = $('partCountVal'), dimVal = $('dimVal'), modeVal = $('modeVal'), asmVal = $('asmVal'), massVal = $('massVal'), staticShindo = $('staticShindo');
   const dirSlider = $('dirSlider'), dirVal = $('dirVal');
   const recChips = $('recChips'), shindoChips = $('shindoChips'), shindoInfo = $('shindoInfo'), gradeTable = $('gradeTable'), hangVal = $('hangVal');
-  const quakePlayer = $('quakePlayer'), qpPlay = $('qpPlay'), qpIcon = $('qpIcon'), qpSlider = $('qpSlider'), qpTime = $('qpTime'), qpChart = $('qpChart'), qpStatus = $('qpStatus');
+  const quakePlayer = $('quakePlayer'), qpPlay = $('qpPlay'), qpIcon = $('qpIcon'), qpSlider = $('qpSlider'), qpTime = $('qpTime'), qpChart = $('qpChart'), qpStatus = noteBox($('qpStatus'));
   const qSettle = $('qSettle'), panelVal = $('panelVal');
   const qJoint = $('qJoint'), qRes = $('qRes'), qSlide = $('qSlide'), qUplift = $('qUplift'), qPress = $('qPress');
   const frictionSlider = $('frictionSlider'), frictionVal = $('frictionVal'), shakeBtn = $('shakeBtn'), shakeBtnText = $('shakeBtnText');
-  const tileBtn = $('tileBtn'), tileBtnText = $('tileBtnText'), createStatus = $('createStatus');
+  const tileBtn = $('tileBtn'), tileBtnText = $('tileBtnText'), createStatus = noteBox($('createStatus'));
   const groundSlider = $('groundSlider'), groundVal = $('groundVal'), groundGroup = $('groundGroup'), freeVal = $('freeVal'), fixedVal = $('fixedVal');
   const formNameInput = $('formNameInput'), saveFormBtn = $('saveFormBtn'), addBodyBtn = $('addBodyBtn');
   const importFormBtn = $('importFormBtn'), importFileInput = $('importFileInput');
@@ -54,6 +54,23 @@
   let current = null;   // {title, form, parts, order, complete, removable, dimsMM, nBodies, provider}
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // long notes: the first sentence stays visible as the heading, the rest opens with a “詳しく / Details” toggle
+  function noteBox(el) {
+    let text = '';
+    const render = () => {
+      const t = text || '', ja = /[。]/.test(t);
+      let i = ja ? t.indexOf('。') + 1 : (() => { const m = /[.!?](\s|$)/.exec(t.slice(20)); return m ? 20 + m.index + 1 : 0; })();
+      const head = i > 0 ? t.slice(0, i).trim() : t, rest = i > 0 ? t.slice(i).trim() : '';
+      if (rest.length < 12) { el.textContent = t; return; }
+      const d = el.querySelector('details.note-more'), open = !!(d && d.open);
+      el.innerHTML = `<span class="note-head">${esc(head)}</span><details class="note-more"${open ? ' open' : ''}><summary>${esc(T('詳しく', 'Details'))}</summary><div>${esc(rest)}</div></details>`;
+    };
+    return {
+      get textContent() { return text; },
+      set textContent(v) { v = v == null ? '' : String(v); if (v === text) return; text = v; render(); },
+      get el() { return el; },
+    };
+  }
   const fmtM = mm => (mm / 1000).toFixed(1);
   const fmtD = x => String(Math.round(x * 10) / 10);
   function b64ToInt8(s) { const bin = atob(s); const a = new Int8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = (bin.charCodeAt(i) << 24) >> 24; return a; }
@@ -614,7 +631,7 @@
   const anaTables = new Map(), replayCache = new Map();
   const anaKeyOf = parts => partsSig(parts) + '|' + panelKey();
   const anaTable = parts => parts ? anaTables.get(anaKeyOf(parts)) || null : null;
-  const anaBox = $('anaBox'), anaBtn = $('anaBtn'), anaBtnText = $('anaBtnText'), anaProg = $('anaProg'), anaBarFill = $('anaBarFill'), anaPct = $('anaPct'), anaEta = $('anaEta'), anaNote = $('anaNote');
+  const anaBox = $('anaBox'), anaBtn = $('anaBtn'), anaBtnText = $('anaBtnText'), anaProg = $('anaProg'), anaBarFill = $('anaBarFill'), anaPct = $('anaPct'), anaEta = $('anaEta'), anaNote = noteBox($('anaNote'));
   let ana = null, anaErr = null;
   const anaWorkers = () => Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   const presetStatic = () => !!(current && current.sel && state.mode === 'gallery' && presetKey(current.sel) && D.precomputed.includes(panelKey()));
@@ -848,14 +865,16 @@
     const nSamp = rec._dec.ns.length, fs = rec.fs;
     const xsMin = new Float32Array(W).fill(Infinity), xsMax = new Float32Array(W).fill(-Infinity);
     const ysMin = new Float32Array(W).fill(Infinity), ysMax = new Float32Array(W).fill(-Infinity);
-    let mx = 0;
+    const zsMin = new Float32Array(W).fill(Infinity), zsMax = new Float32Array(W).fill(-Infinity);
+    let mx = 0, mxH = 0, mxV = 0;
     for (let s = 0; s < nSamp; s++) {
       const t = s / fs; if (t > dur) break;
       const a = g(t);
-      mx = Math.max(mx, Math.abs(a[0]), Math.abs(a[1]));
+      mxH = Math.max(mxH, Math.abs(a[0]), Math.abs(a[1])); mxV = Math.max(mxV, Math.abs(a[2])); mx = Math.max(mxH, mxV);
       const col = Math.min(W - 1, Math.floor((t / dur) * W));
       if (a[0] < xsMin[col]) xsMin[col] = a[0]; if (a[0] > xsMax[col]) xsMax[col] = a[0];
       if (a[1] < ysMin[col]) ysMin[col] = a[1]; if (a[1] > ysMax[col]) ysMax[col] = a[1];
+      if (a[2] < zsMin[col]) zsMin[col] = a[2]; if (a[2] > zsMax[col]) zsMax[col] = a[2];
     }
     const sc = (H / 2 - 6) / (mx || 1);
     const band = (lo, hi, col) => {
@@ -867,12 +886,12 @@
       }
       ctx.stroke();
     };
-    band(ysMin, ysMax, 'rgba(23,23,23,0.28)'); band(xsMin, xsMax, 'rgba(235,71,33,0.85)');
+    band(ysMin, ysMax, 'rgba(23,23,23,0.28)'); band(zsMin, zsMax, 'rgba(79,134,232,0.7)'); band(xsMin, xsMax, 'rgba(235,71,33,0.85)');
     const done = Q.t.length ? Q.t[Q.t.length - 1] / dur : 0;
     if (Q.job && done < 1) { ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(done * W, 0, W - done * W, H); }
     if (Q.t.length || Q.done) { const x = Q.playT / dur * W; ctx.strokeStyle = '#171717'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
     ctx.fillStyle = '#727272'; ctx.font = '20px Arimo, sans-serif';
-    ctx.fillText(T(`最大 ${Math.round(mx * 100)} gal（X方向：赤、Y方向：灰）`, `Peak ${Math.round(mx * 100)} gal (X: red, Y: grey)`), 8, 22);
+    ctx.fillText(T(`最大 水平${Math.round(mxH * 100)}・上下${Math.round(mxV * 100)} gal（X：赤、Y：灰、上下：青）`, `Peak ${Math.round(mxH * 100)} gal horizontal, ${Math.round(mxV * 100)} gal vertical (X red, Y grey, vertical blue)`), 8, 22);
   }
   let lastTick = 0, lastDrawn = -1, lastChartDraw = 0;
   function tickQuake(now) {
@@ -944,7 +963,7 @@
     recChips.querySelectorAll('[data-rec]').forEach(b => { const r = recOf(b.dataset.rec); b.textContent = shortRec(r); b.title = T(`${r.name}・${r.site}（記録の計測震度 ${r.I.toFixed(2)}）`, `${recName(r)} – ${recSite(r)} (instrumental intensity ${r.I.toFixed(2)})`); b.classList.toggle('active', b.dataset.rec === state.rec); });
     shindoChips.querySelectorAll('[data-level]').forEach(b => { b.textContent = LEVELS[+b.dataset.level].label; b.classList.toggle('active', +b.dataset.level === state.level); });
     const rec = recOf(state.rec), L = LEVELS[state.level];
-    if (rec) shindoInfo.textContent = T(`標準の揺れを ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} 倍（最大 ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal）`, `standard motion × ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} (peak ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal)`);
+    if (rec) shindoInfo.textContent = T(`標準の揺れを ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} 倍（最大 水平${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))}・上下${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal）`, `standard motion × ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} (peak ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal horizontal, ${Math.round((rec.pgaV || 0) * Math.pow(10, (L.I - rec.I) / 2))} gal vertical)`);
   }
   function renderGradeTable() {
     gradeTable.innerHTML = '';
@@ -1076,7 +1095,7 @@
     if (state.buildStep > n) state.buildStep = n;
     buildOrderSlider.value = state.buildStep; buildCountText.textContent = `${state.buildStep} / ${n}`;
     updateSliderFill(buildOrderSlider, '#171717');
-    dirVal.textContent = `${state.direction}°` + T('（揺れの2方向をこの角度だけ回す）', ' (the two shaking directions are turned by this angle)'); updateSliderFill(dirSlider, '#171717');
+    dirVal.textContent = `${state.direction}°` + T('（水平の揺れ2方向をこの角度だけ回す。上下の揺れはそのまま）', ' (the two horizontal components are turned by this angle; the vertical one stays)'); updateSliderFill(dirSlider, '#171717');
     frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717');
     renderActions(); renderAna();
     paint();
@@ -2184,8 +2203,9 @@
       <li>模型や実物での振動実験による確認はまだしていません。実際に建てる前には、構造の専門家による確認と実験が必要です。</li></ul>`,
     records: () => `<h3>入力する揺れ</h3><p>特定の地震の記録ではなく、建築の耐震設計で使う標準的な揺れを1種類作って使っています。</p><ul>
       <li>揺れの周期ごとの強さ（加速度応答スペクトル）を、建築基準法の告示（平成12年建設省告示第1461号）の設計用スペクトルの形に合わせています（ずれ15%以内）。</li>
-      <li>水平2方向（X・Y）に別々の揺れを入れます。長さは30秒で、3秒かけて強まり、15秒まで強く揺れ、その後おさまります。</li>
-      <li>この揺れの大きさを一様に拡大・縮小し、気象庁の「計測震度の算出方法」で計算した値が、選んだ震度の真ん中になるようにしています。</li></ul>
+      <li>水平2方向（X・Y）と上下方向（縦揺れ）の3方向に、それぞれ別々の揺れを同時に入れます。長さは30秒で、3秒かけて強まり、15秒まで強く揺れ、その後おさまります。</li>
+      <li>上下方向：建築基準法には上下動の設計用スペクトルがないため、欧州の耐震規準（Eurocode 8、EN 1998-1 3.2.2.3、タイプ1）の上下動スペクトルの形を使い、短い周期の揺れを多く含むようにしています。強さは水平の2/3（日本の実務で慣用の比。観測記録でも上下動の最大加速度は水平の1/2〜2/3程度）に合わせています。最大加速度は水平のおよそ0.65倍です。</li>
+      <li>この揺れの大きさを一様に拡大・縮小し、気象庁の「計測震度の算出方法」で計算した値が、選んだ震度の真ん中になるようにしています（計測震度は3方向の揺れから計算します）。</li></ul>
       <p>同じ震度でも、実際の地震では揺れ方（周期や続く時間）が地震ごとに違い、結果も変わります。この標準の揺れは、そうした個別の違いを除いて、震度だけで形どうしを比べるためのものです。</p>`,
 
     shindo: () => `<h3>震度について</h3><p>震度は、その場所がどれだけ強く揺れたかを表します。この計算では、標準の揺れの大きさを一様に拡大・縮小して、気象庁の「計測震度の算出方法」で計算した値が、それぞれの震度の真ん中になるように合わせています。</p><table>
@@ -2263,7 +2283,8 @@
       <li>No shaking-table test on a model or full-size panels has been done yet. Before anything is built, a structural engineer should check the design and it should be tested.</li></ul>`,
     records: () => `<h3>The ground motion</h3><p>Rather than a record of a particular earthquake, the test uses one standard ground motion of the kind used in seismic design.</p><ul>
       <li>Its strength at each period (acceleration response spectrum) follows the shape of the design spectrum in the Japanese building code (MOC Notification No. 1461, 2000), within 15%.</li>
-      <li>Two independent horizontal components (X and Y). It lasts 30 s: building up over 3 s, strong until 15 s, then dying away.</li>
+      <li>Three independent components at once: two horizontal (X and Y) and vertical. It lasts 30 s: building up over 3 s, strong until 15 s, then dying away.</li>
+      <li>Vertical: the Japanese code has no vertical design spectrum, so the vertical component follows the shape of the Eurocode 8 vertical spectrum (EN 1998-1 3.2.2.3, Type 1), which is richer in short periods, at 2/3 of the horizontal level (the ratio customary in Japanese practice; recorded peak vertical accelerations are typically 1/2 to 2/3 of the horizontal). Its peak acceleration is about 0.65 of the horizontal.</li>
       <li>The motion is scaled up or down uniformly so that its intensity, computed with the JMA’s official method, sits in the middle of the chosen intensity class.</li></ul>
       <p>Real earthquakes of the same intensity shake differently – in period and duration – and give different results. This standard motion removes those differences so that forms can be compared by intensity alone.</p>`,
 

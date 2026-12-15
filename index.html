@@ -961,6 +961,14 @@
   .ana-meta { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--ink-caption); font-variant-numeric: tabular-nums; }
   .ana-meta #anaPct { color: var(--ink-primary); font-size: 14px; }
   .ana-note { margin: 0; }
+  .note-head { font-weight: 700; color: var(--ink-primary); }
+  .note-more { margin-top: 6px; }
+  .note-more summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--ink-caption); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--bg-card); border: 1px solid var(--border-light); user-select: none; }
+  .note-more summary::-webkit-details-marker { display: none; }
+  .note-more summary::before { content: '▸'; font-size: 10px; }
+  .note-more[open] summary::before { content: '▾'; }
+  .note-more summary:hover { color: var(--ink-primary); }
+  .note-more > div { margin-top: 6px; }
 </style>
 </head>
 <body>

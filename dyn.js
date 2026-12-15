@@ -44,7 +44,7 @@
     g: 9.80665
   };
 
-  const MODEL_VER = 'v4-coll-cap-steppress';
+  const MODEL_VER = 'v5-vertical';   // standard motion with a vertical component (2026-12-16)
 
   // ------------------------------------------------------------------ model
   function buildModel(parts, M, opt) {

@@ -129,6 +129,8 @@
     '震度に直すと（標準の揺れ）': 'As JMA intensity (standard motion)',
     '閉じる': 'Close',
     '全部の震度を計算する': 'Compute every intensity',
+    '解析する': 'Analyse',
+    '解析の進み具合': 'Analysis progress',
     '入力する揺れについて': 'About the ground motion',
   };
   const textNodes = [];

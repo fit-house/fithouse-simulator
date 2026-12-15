@@ -949,6 +949,18 @@
   .build-step-info .warn { color: var(--accent); }
   .gauge-cap { font-size: 11px; font-weight: 700; color: var(--ink-caption); text-align: center; margin-top: 2px; }
   .metric-lbl .help-btn { width: 15px; height: 15px; font-size: 10px; margin-left: 2px; }
+  .ana-box { display: flex; flex-direction: column; gap: 8px; background: var(--bg-tray); border-radius: var(--radius-card); padding: 12px; }
+  .ana-box[hidden] { display: none; }
+  .ana-btn { margin-top: 0; background: var(--ink-primary); }
+  .ana-btn:hover { background: #333333; }
+  .ana-btn.shaking { background: var(--ink-muted); }
+  .ana-btn:disabled { opacity: 1; background: var(--status-safe-arc); cursor: default; transform: none; }
+  .ana-prog[hidden] { display: none; }
+  .ana-bar { height: 10px; border-radius: 5px; background: var(--gauge-track); overflow: hidden; }
+  .ana-bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 5px; transition: width 0.25s linear; }
+  .ana-meta { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--ink-caption); font-variant-numeric: tabular-nums; }
+  .ana-meta #anaPct { color: var(--ink-primary); font-size: 14px; }
+  .ana-note { margin: 0; }
 </style>
 </head>
 <body>
@@ -1193,6 +1205,19 @@
           </svg>
           <div class="gauge-cap" id="gaugeSub">倒れずに耐える最大の震度</div>
         </div>
+
+        <!-- Analyse: run everything for this form on this computer -->
+        <div class="ana-box" id="anaBox" hidden>
+          <button class="shake-btn ana-btn" id="anaBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/><polyline points="7 12 10 9 13 11 17 7"/></svg>
+            <span id="anaBtnText">解析する</span>
+          </button>
+          <div class="ana-prog" id="anaProg" hidden>
+            <div class="ana-bar" role="progressbar" aria-label="解析の進み具合"><i id="anaBarFill"></i></div>
+            <div class="ana-meta"><span id="anaPct">0%</span><span id="anaEta"></span></div>
+          </div>
+          <p class="create-hint ana-note" id="anaNote"></p>
+        </div>
         <p class="create-hint" id="verdictText">—</p>
 
         <div class="slider-group" hidden>
@@ -1241,7 +1266,6 @@
         <div class="slider-group">
           <div class="slider-head"><span class="slider-name">震度ごとの結果 <button class="help-btn" data-help="grades" aria-label="判定の基準">?</button></span></div>
           <div class="grade-table" id="gradeTable"></div>
-          <button class="ghost-btn" id="batchBtn">全部の震度を計算する</button>
         </div>
 
         <div class="divider"></div>

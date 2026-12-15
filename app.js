@@ -89,20 +89,22 @@
   }
   function tableMech(T, mu, gk, deg) {
     const G = T[gk]; if (!G) return undefined;
-    const mi = MUS.reduce((best, m) => Math.abs(m - mu) < Math.abs(best - mu) ? m : best, MUS[0]);
-    const s = G[mi].mech[nearestDir(deg)];
+    const nd = nearestDir(deg), byDist = MUS.slice().sort((a, b) => Math.abs(a - mu) - Math.abs(b - mu));
+    const mi = byDist.find(m => G[m] && G[m].mech && G[m].mech[nd]);      // saved analyses may keep the mechanism for one friction only
+    const s = mi != null ? G[mi].mech[nd] : null;
     if (!s) return null;
     const q = b64ToInt8(s), out = [];
     for (let i = 0; i < q.length / 6; i++) out.push([0, 1, 2, 3, 4, 5].map(k => q[6 * i + k] / 127));
     return normMech(out);
   }
   // precomputed table where available, otherwise computed in the browser
+  // T: a table, or a function returning the table analysed on this computer (null until “Analyse” has run)
   function makeProvider(live, T) {
+    const tb = () => (typeof T === 'function' ? T() : T) || null;
     return {
-      lambda(mu, gk, deg) { const v = T ? tableLambda(T, mu, gk, deg) : undefined; return v === undefined ? live.lambda(mu, gk, deg) : v; },
-      mech(mu, gk, deg) { const v = T ? tableMech(T, mu, gk, deg) : undefined; return v === undefined ? live.mech(mu, gk, deg) : v; },
-      ensure() { live.ensure([curGK(), 'fixed'].filter(gk => !(T && T[gk]))); },
-      busy: () => live.busy(), progress: gk => (T && T[gk]) ? 8 : live.progress(gk),
+      lambda(mu, gk, deg) { const t = tb(), v = t ? tableLambda(t, mu, gk, deg) : undefined; return v === undefined ? null : v; },
+      mech(mu, gk, deg) { const t = tb(), v = t ? tableMech(t, mu, gk, deg) : undefined; return v === undefined ? null : v; },
+      ensure() {}, busy: () => false, progress: gk => (tb() && tb()[gk]) ? 8 : 0,
     };
   }
   const pendingProvider = { lambda: () => null, mech: () => null, ensure() {}, busy: () => true, progress: () => 0 };
@@ -572,7 +574,7 @@
   }
 
   const quakePool = makeWorkerPool(), batchPool = makeWorkerPool();
-  const batchBtn = $('batchBtn');
+  const batchBtn = $('batchBtn') || document.createElement('button');   // replaced by the Analyse button
   let batch = null;      // {rec, todo:[levels], done, cond0}
   function batchLabel() {
     if (batch) return T(`計算中… ${batch.done}/${batch.total}（押すと中止）`, `Computing… ${batch.done}/${batch.total} (click to stop)`);
@@ -596,6 +598,148 @@
   }
   batchBtn.addEventListener('click', runBatch);
   function stopBatch() { if (batch) { batchPool.cancel(); batch = null; batchBtn.textContent = batchLabel(); } }
+
+  // ------------------------------------------------------------------ “Analyse”: everything for this form, on this computer's CPU
+  // 1) the static limit for every condition the sliders offer (4 ground cases × 5 panel frictions × 8 directions), and
+  // 2) the shaking at every intensity for the current settings (kept frame by frame, so “Shake” replays at once).
+  // Work is spread over the CPU cores. The limit never drops when a friction rises, so where it is equal at a lower and at a
+  // higher friction it is the same at every point in between, and that LP is skipped (same rule as tools/precompute_m2.py).
+  const ANA_GK = ['g0.4', 'free', 'g0.8', 'fixed'];       // ascending ground friction
+  const anaTables = new Map(), replayCache = new Map();
+  const anaKeyOf = parts => partsSig(parts) + '|' + panelKey();
+  const anaTable = parts => parts ? anaTables.get(anaKeyOf(parts)) || null : null;
+  const anaBox = $('anaBox'), anaBtn = $('anaBtn'), anaBtnText = $('anaBtnText'), anaProg = $('anaProg'), anaBarFill = $('anaBarFill'), anaPct = $('anaPct'), anaEta = $('anaEta'), anaNote = $('anaNote');
+  let ana = null, anaErr = null;
+  const anaWorkers = () => Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  const presetStatic = () => !!(current && current.sel && state.mode === 'gallery' && presetKey(current.sel) && D.precomputed.includes(panelKey()));
+  const staticReady = () => !!(current && current.parts && (presetStatic() || anaTable(current.parts)));
+  const quakeReady = () => LEVELS.every(L => quakeResult(state.rec, L.I));
+  function q8(mech) {                     // mechanism -> int8 base64, the format of the precomputed tables
+    if (!mech) return null;
+    let mx = 0; mech.forEach(r => r.forEach(x => { mx = Math.max(mx, Math.abs(x)); }));
+    let s = ''; mech.forEach(r => r.forEach(x => { const q = mx ? Math.max(-127, Math.min(127, Math.round(x / mx * 127))) : 0; s += String.fromCharCode(q & 255); }));
+    return btoa(s);
+  }
+  function compactT(T) {                  // what is saved with a form: keep it small (mechanisms for friction 0.4 only if needed)
+    if (JSON.stringify(T).length <= 120000) return T;
+    const out = {}; for (const gk in T) { out[gk] = {}; for (const mu in T[gk]) out[gk][mu] = { lam: T[gk][mu].lam, mech: Math.abs(+mu - 0.4) < 1e-9 ? T[gk][mu].mech : {} }; }
+    return JSON.stringify(out).length <= 120000 ? out : Object.fromEntries(Object.entries(out).map(([gk, G]) => [gk, Object.fromEntries(Object.entries(G).map(([mu, v]) => [mu, { lam: v.lam, mech: {} }]))]));
+  }
+  async function persistAnalysis(parts, T) {
+    const sel = current && current.sel; if (state.mode !== 'gallery' || !sel || presetKey(sel)) return;    // Build mode: saved together with the form
+    const f = Store.get(sel.owner, sel.id); if (!f || !f.data.parts || partsSig(f.data.parts) !== partsSig(parts)) return;
+    const analysis = Object.assign({}, f.data.analysis || {}, { [panelKey()]: { sig: partsSig(parts), T: compactT(T) } });
+    try { await Store.save(f.id, Object.assign({}, f.data, { analysis }), f.owner); } catch (e) { /* view only: kept for this session */ }
+  }
+  function cancelAnalysis() { if (!ana) return; const r = ana; ana = null; r.cancelled = true; clearInterval(r.timer); r.pools.forEach(p => p.cancel()); }
+  async function runAnalysis() {
+    if (ana) { cancelAnalysis(); updateUI(); return; }
+    if (!current || !current.parts || !current.parts.length) return;
+    anaErr = null;
+    const parts = current.parts, sig = partsSig(parts), key = anaKeyOf(parts), panel = [state.panel.a, state.panel.t], pkey = panelKey();
+    const needStatic = !staticReady(), rec = state.rec;
+    const quakeMsg = { type: 'quake', parts, panel, mu: state.friction, muG: muGNow(), mat: { clear: state.clear / 1000, screwsPerPair: state.screws }, rec, angle: state.direction };
+    const demQ = LEVELS.filter(L => !quakeResult(rec, L.I)).map(L => ({ L, cond: condKey(rec, L.I) })).reverse();   // strongest first: they run longest
+    if (!needStatic && !demQ.length) return;
+    const WD = 6;            // weight of one shaking run against one LP solve, for the progress bar only
+    const run = { cancelled: false, pools: Array.from({ length: anaWorkers() }, () => makeWorkerPool()), started: performance.now(), sig, pkey, done: 0, partial: new Map(),
+      total: demQ.length * WD + (needStatic ? ANA_GK.length * MUS.length * DIRS.length : 0), err: null };
+    ana = run; run.timer = setInterval(renderAna, 250); updateUI();
+    const K = ANA_GK.map(() => MUS.map(() => ({})));       // K[ground][friction][direction] = {lam, mech}
+    const WAVES = [[[0, 0], [4, 3]], [[4, 0], [0, 3]], [[0, 1], [0, 2], [4, 1], [4, 2], [2, 0], [2, 3]], [[2, 1], [2, 2], [1, 0], [3, 0], [1, 3], [3, 3]], [[1, 1], [1, 2], [3, 1], [3, 2]]];  // [friction, ground]
+    let wave = -1, queue = [], lpBusy = 0; const waiters = [];
+    const known = (mi, gi, d) => {          // equal limits below and above (in friction and in ground friction) fix this point
+      let lo = null, hi = null, src = null;
+      for (let g = 0; g < ANA_GK.length; g++) for (let m = 0; m < MUS.length; m++) {
+        const r = K[g][m][d]; if (!r || r.lam == null || isNaN(r.lam)) continue;
+        if (m <= mi && g <= gi && (lo == null || r.lam > lo)) { lo = r.lam; src = r; }
+        if (m >= mi && g >= gi && (hi == null || r.lam < hi)) hi = r.lam;
+      }
+      return lo != null && hi != null && hi - lo <= 1e-6 * Math.max(1, Math.abs(hi)) ? src : null;
+    };
+    const next = () => {
+      if (run.cancelled) return null;
+      if (demQ.length) return { dem: demQ.shift() };
+      if (!needStatic) return null;
+      for (;;) {
+        while (queue.length) {
+          const [mi, gi, d] = queue.shift(), src = known(mi, gi, d);
+          if (src) { K[gi][mi][d] = { lam: src.lam, mech: src.mech }; run.done++; continue; }
+          return { lp: [mi, gi, d] };
+        }
+        if (lpBusy) return 'wait';
+        if (wave + 1 >= WAVES.length) return null;
+        wave++; for (const [mi, gi] of WAVES[wave]) for (const d of DIRS) if (!K[gi][mi][d]) queue.push([mi, gi, d]);
+      }
+    };
+    const loop = async pool => {
+      for (;;) {
+        const t = next();
+        if (t == null) return;
+        if (t === 'wait') { await new Promise(r => waiters.push(r)); continue; }
+        if (t.dem) {
+          const { L, cond } = t.dem, fr = { t: [], f: [], rel: [], com: null, n: 0, nc: 0, dur: 0, dt: 0 };
+          const res = await pool.call(Object.assign({}, quakeMsg, { I: L.I }), m => {
+            if (m.kind === 'init') Object.assign(fr, { com: m.com, n: m.n, nc: m.nc, dur: m.dur, dt: m.dt });
+            else if (m.kind === 'frames') { const n7 = 7 * fr.n; m.t.forEach((tt, i) => { fr.t.push(tt); fr.f.push(m.f.subarray(i * n7, (i + 1) * n7)); fr.rel.push(m.rel.subarray(i * fr.n, (i + 1) * fr.n)); }); }
+            else if (m.kind === 'p') run.partial.set(cond, Math.max(0, Math.min(1, m.p)) * WD);
+          });
+          if (run.cancelled) return;
+          run.partial.delete(cond); run.done += WD; fr.result = res; quakeCache.set(cond, res); replayCache.set(cond, fr); updateUI();
+        } else {
+          const [mi, gi, d] = t.lp; lpBusy++;
+          let r; try { r = await pool.call({ type: 'analyze', parts, sig, panel, mu: MUS[mi], muGround: gVal(ANA_GK[gi]), dirs: [d] }); }
+          finally { lpBusy--; while (waiters.length) waiters.shift()(); }
+          if (run.cancelled) return;
+          const o = r[d] || { lam: NaN, mech: null };
+          K[gi][mi][d] = { lam: o.lam, mech: q8(o.mech) }; run.done++;
+        }
+      }
+    };
+    try { await Promise.all(run.pools.map(loop)); }
+    catch (e) { if (!run.cancelled) run.err = engineError(e); }
+    if (ana !== run) return;                                 // cancelled
+    cancelAnalysis();
+    if (run.err) { anaErr = run.err; updateUI(); return; }
+    if (needStatic) {
+      const T = {};
+      ANA_GK.forEach((gk, gi) => { T[gk] = {}; MUS.forEach((mu, mi) => { const lam = {}, mech = {};
+        DIRS.forEach(d => { const r = K[gi][mi][d]; lam[d] = r && r.lam != null && !isNaN(r.lam) ? +r.lam.toFixed(4) : null; mech[d] = r ? r.mech : null; });
+        T[gk][mu] = { lam, mech }; }); });
+      anaTables.set(sig + '|' + pkey, T);
+      if (current && current.parts && partsSig(current.parts) === sig) persistAnalysis(parts, T);
+    }
+    if (!staticBox.open) staticBox.open = true;
+    updateUI();
+  }
+  function renderAna() {
+    const has = !!(current && current.parts && current.parts.length);
+    if (ana && (!has || partsSig(current.parts) !== ana.sig || panelKey() !== ana.pkey)) cancelAnalysis();   // the form changed: stop
+    anaBox.hidden = !has; if (!has) return;
+    if (ana) {
+      const part = [...ana.partial.values()].reduce((a, b) => a + b, 0), p = Math.min(1, (ana.done + part) / ana.total), el = (performance.now() - ana.started) / 1000;
+      const eta = p > 0.03 && el > 3 ? el / p * (1 - p) : null;
+      const fmt = s => s < 90 ? T(`${Math.max(1, Math.ceil(s))}秒`, `${Math.max(1, Math.ceil(s))} s`) : T(`${Math.ceil(s / 60)}分`, `${Math.ceil(s / 60)} min`);
+      anaProg.hidden = false; anaBarFill.style.width = (p * 100).toFixed(1) + '%'; anaPct.textContent = Math.floor(p * 100) + '%';
+      anaEta.textContent = eta != null ? T(`残り約${fmt(eta)}`, `about ${fmt(eta)} left`) : T('残り時間を見積もっています…', 'Estimating the time left…');
+      anaBtnText.textContent = T('解析をやめる', 'Stop the analysis'); anaBtn.classList.add('shaking'); anaBtn.disabled = false;
+      anaNote.textContent = T(`このパソコンのCPU（${ana.pools.length}並列）で計算しています。終わった震度から順に下の表に出ます。`, `Running on this computer's CPU (${ana.pools.length} in parallel). Intensities appear in the table below as they finish.`);
+      return;
+    }
+    anaBtn.classList.remove('shaking'); anaProg.hidden = true;
+    const sr = staticReady(), qr = quakeReady();
+    if (sr && qr) {
+      anaBtnText.textContent = T('解析済み', 'Analysed'); anaBtn.disabled = true;
+      anaNote.textContent = T('震度・揺れの向き・摩擦・地面の条件を自由に変えて試せます。「揺らす」で動きを再生できます（解析した条件はすぐ再生、それ以外はその場で計算）。', 'Change intensity, direction, friction and ground freely. Shake replays the motion (at once for analysed conditions, computed on the spot otherwise).');
+    } else {
+      anaBtn.disabled = false;
+      anaBtnText.textContent = sr ? T('この条件で全部の震度を解析する', 'Analyse every intensity for these settings') : T('解析する', 'Analyse');
+      anaNote.textContent = anaErr ? T('解析できませんでした：', 'The analysis failed: ') + anaErr
+        : sr ? T('揺れの条件を変えたので、震度5弱〜7の揺れをこの条件で計算し直せます。', 'The shaking settings changed: the intensities 5 Lower to 7 can be recomputed for them.')
+        : T('このパソコンのCPUで、崩壊しやすさ（摩擦・地面・向きのすべての条件）と、震度5弱〜7の揺れをまとめて計算します。', 'Computes, on this computer’s CPU, how easily the form collapses (every friction, ground and direction) and its shaking at intensities 5 Lower to 7.');
+    }
+  }
+  anaBtn.addEventListener('click', runAnalysis);
   const Q = { job: null, cond: null, t: [], f: [], rel: [], com: null, dur: 0, dt: 0, playing: false, playT: 0, done: false, result: null, progress: 0, err: null, n: 0, started: 0 };
   function resetPose() {
     if (!A || !A.posed) return;
@@ -618,7 +762,12 @@
   function startQuake() {
     if (!current || !current.parts || !current.parts.length) return;
     stopQuake(); stopBuildPlay(); state.buildStep = current.parts.length;
-    const L = LEVELS[state.level], cond = condKey(state.rec, L.I);
+    const L = LEVELS[state.level], cond = condKey(state.rec, L.I), rp = replayCache.get(cond);
+    if (rp) {               // analysed already: play it back without computing
+      Object.assign(Q, { cond, dur: rp.dur, started: performance.now(), playing: true, playT: 0, com: rp.com, n: rp.n, nc: rp.nc, dt: rp.dt, done: true, result: rp.result });
+      Q.t = rp.t.slice(); Q.f = rp.f.slice(); Q.rel = rp.rel.slice();
+      quakePlayer.hidden = false; setPlayIcon(); drawChart(); quakeStatusText(); updateUI(); return;
+    }
     Object.assign(Q, { cond, dur: recOf(state.rec).dur, started: performance.now(), playing: true, playT: 0 });
     quakePlayer.hidden = false; setPlayIcon(); drawChart();
     const job = quakePool.call({ type: 'quake', parts: current.parts, panel: [state.panel.a, state.panel.t], mu: state.friction, muG: muGNow(), mat: { clear: state.clear / 1000, screwsPerPair: state.screws }, rec: state.rec, I: L.I, angle: state.direction }, m => {
@@ -858,6 +1007,7 @@
     } else if (settleInfo() && settleInfo().grade === 3) verdictText.textContent = T(`地震の前に、自分の重さだけで、摩擦だけで支えるパネルがずれ落ち、${settleInfo().settle > 1000 ? 'そのまま下まで落ちます' : 'ほぞが外れ始めます（計算上のずれ ' + Math.round(settleInfo().settle) + 'mm）'}。ビスで留めていないため、すき間があると両脇の摩擦だけでは留まれません。ほぞのすき間やビスの有無で結果が大きく変わるため、「？」の説明もご覧ください。「揺らす」で動きを確かめられます。`,
       `Even without an earthquake, panels held only by friction slide down under their own weight and ${settleInfo().settle > 1000 ? 'fall through' : 'start to leave their joints (computed slip ' + Math.round(settleInfo().settle) + ' mm)'}. With no screws, friction at the sides cannot hold them once the joints have play. The result depends strongly on the play and on whether screws are used – see the “?” notes. Press Shake to watch it.`);
     else verdictText.textContent = T(`この条件（${cond}）では、まだ計算していません。「揺らす」を押すと、パネル1枚ずつの動きを計算して再生します。`, `Not computed yet for these conditions (${cond}). Press Shake to compute how every panel moves and play it back.`);
+    if (hasParts && current && current.layoutNote) verdictText.textContent = current.layoutNote + ' ' + verdictText.textContent;
     // cards
     const show = res || null;
     qJoint.innerHTML = show ? fmtMM(show.joint) : '—'; qRes.innerHTML = show ? fmtMM(show.res) : '—';
@@ -874,7 +1024,7 @@
     massVal.innerHTML = hc ? `${(hc.mass / 1000).toFixed(1)}<span>t</span>` : '—';
     // shake button
     if (Q.job) { shakeBtnText.textContent = T('計算をやめる', 'Stop calculation'); shakeBtn.classList.add('shaking'); }
-    else { shakeBtn.classList.remove('shaking'); shakeBtnText.textContent = Q.cond === condKey(state.rec, L.I) && Q.t.length ? T('もう一度再生', 'Play again') : T('揺らす（計算して再生）', 'Shake (compute and play)'); }
+    else { shakeBtn.classList.remove('shaking'); shakeBtnText.textContent = Q.cond === condKey(state.rec, L.I) && Q.t.length ? T('もう一度再生', 'Play again') : replayCache.has(condKey(state.rec, L.I)) ? T('揺らす（解析済み・すぐ再生）', 'Shake (analysed, plays at once)') : T('揺らす（計算して再生）', 'Shake (compute and play)'); }
     shakeBtn.disabled = !hasParts;
     if (!batch) { const allKnown = hasParts && LEVELS.every(L2 => quakeResult(state.rec, L2.I)); batchBtn.disabled = !hasParts || allKnown; batchBtn.textContent = allKnown ? T('全部の震度を計算済み', 'All intensities computed') : batchLabel(); }
     // static reference
@@ -882,8 +1032,9 @@
     const computing = !!(p && p.busy && p.busy());
     const lFree = hasParts && p ? p.lambda(state.friction, gkFor(false, state.ground), state.direction) : null;
     const lFix = hasParts ? fixedLambda() : null;
-    freeVal.textContent = lFree == null ? (computing ? T('計算中', 'Computing') : '—') : fmtL(lFree);
-    fixedVal.textContent = lFix == null ? (computing ? T('計算中', 'Computing') : '—') : fmtL(lFix);
+    const notYet = !hasParts ? '—' : ana ? T('解析中', 'Analysing') : T('未解析', 'Not analysed');
+    freeVal.textContent = lFree == null ? notYet : fmtL(lFree);
+    fixedVal.textContent = lFix == null ? notYet : fmtL(lFix);
     const lam = currentLambda(), hasLam = lam != null && !isNaN(lam), cl = hasLam ? classify(currentMech(), lam) : null;
     if (staticBox.open && engineErr && lFree == null) {
       modeVal.textContent = T('計算不可', 'Unavailable'); modeVal.title = engineErr; freeVal.title = engineErr; fixedVal.title = engineErr;
@@ -921,7 +1072,7 @@
     updateSliderFill(buildOrderSlider, '#171717');
     dirVal.textContent = `${state.direction}°` + T('（揺れの2方向をこの角度だけ回す）', ' (the two shaking directions are turned by this angle)'); updateSliderFill(dirSlider, '#171717');
     frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717');
-    renderActions();
+    renderActions(); renderAna();
     paint();
   }
 
@@ -979,6 +1130,10 @@
       } catch (e) { /* keep local */ }
       finally {
         if (mode !== 'db') { let done = false; try { done = localStorage.getItem('fithouse.seeded.v1') === '1'; } catch (e) { done = true; } if (!done) seed(); }
+        if (mode !== 'db') {           // the gallery now keeps only a few basic forms: drop browser copies of the retired ones
+          const gone = [...forms.entries()].filter(([, f]) => f.owner === 'me' && f.data && f.data.preset && !D.forms.some(b => b.key === f.data.preset));
+          if (gone.length) { gone.forEach(([k]) => forms.delete(k)); saveLocal(); emit(); }
+        }
       }
     }
     return {
@@ -1015,7 +1170,7 @@
   function presetKey(sel) {
     if (!sel) return null;
     const f = Store.get(sel.owner, sel.id); const k = f && f.data && f.data.preset; if (!k) return null;
-    const b = builtin(k); return b && f.data.parts && f.data.parts.length === b.parts.length ? k : null;
+    const b = builtin(k); return b && f.data.parts && partsSig(f.data.parts) === partsSig(b.parts) ? k : null;   // precomputed data belong to that exact layout
   }
   function formTitle(f) {
     const k = f.data.preset, b = k && builtin(k);
@@ -1028,6 +1183,42 @@
     current = { title: T('ギャラリーに形がありません', 'The gallery is empty'), sel: null, parts: null };
     clearAssembly(); markActive(); updateUI();
   }
+  // ---- every form uses the structurally best layout (walls upright, roofs resting on walls at both ends).
+  // Forms saved before that rule (flag layoutOpt missing) are brought up to date the first time they are shown:
+  // the built-in forms take their published optimal layout, any other form is re-optimised shell by shell.
+  const LAYOUT_V = 1, optimizing = new Set();
+  async function optimizeParts(parts) {
+    const bodies = FH.partsToBodies(parts), out = []; let changed = false;
+    for (const [bi, b] of bodies.entries()) {
+      const before = FH.layoutKinds(b.cubes, b.parts);
+      let r = await tilePool.call({ type: 'tile', cubes: b.cubes, timeLimit: 40, optimize: true });
+      if (!r.ok && r.reason === 'infeasible') r = await tilePool.call({ type: 'tile', cubes: b.cubes, timeLimit: 60, relax: true, optimize: true });
+      const after = r.ok ? FH.layoutKinds(b.cubes, r.parts) : null;
+      const use = after && (!before || after.cost < before.cost) ? r.parts : b.parts;
+      if (use !== b.parts) changed = true;
+      use.forEach(p => out.push([...p.slice(0, 6), p[6] + b.off[0], p[7] + b.off[1], p[8] + b.off[2], bi, b.off[0], b.off[1], b.off[2]]));
+    }
+    if (!changed) return null;
+    const all = FH.realOverlap(out, metric), own = bodies.reduce((s, b, bi) => s + FH.realOverlap(out.filter(p => p[9] === bi), metric), 0);
+    return all - own > 1 ? null : out;      // never let shells run into each other
+  }
+  async function ensureOptimalLayout(sel) {
+    const f = Store.get(sel.owner, sel.id), tag = sel.owner + '/' + sel.id;
+    if (!f || !f.data || !f.data.parts || (f.data.layoutOpt || 0) >= LAYOUT_V || optimizing.has(tag)) return;
+    optimizing.add(tag);
+    try {
+      const b = f.data.preset && builtin(f.data.preset);
+      const parts = b ? (partsSig(b.parts) !== partsSig(f.data.parts) ? b.parts : null) : await optimizeParts(f.data.parts);
+      const data = Object.assign({}, f.data, parts ? { parts } : {}, { layoutOpt: LAYOUT_V });
+      if (parts) delete data.bodies;                                // block records rebuilt from the new panels when edited
+      try { await Store.save(f.id, data, f.owner); } catch (e) { f.data = data; }   // view-only: use it for this session
+      if (parts && state.mode === 'gallery' && state.sel && state.sel.id === sel.id && state.sel.owner === sel.owner) {
+        await selectForm(sel);
+        if (current) { current.layoutNote = T('この形の割り付けを、構造的に最も強い並べ方（壁は縦向き、天井・屋根は両端を壁で支える向き）に更新しました。', 'This form now uses the strongest panel layout (walls upright, roofs resting on walls at both ends).'); updateUI(); }
+      }
+    } catch (e) { /* keep the stored layout */ } finally { optimizing.delete(tag); }
+  }
+
   async function selectForm(sel) {
     if (!sel || !Store.get(sel.owner, sel.id)) { const f = firstForm(); if (!f) { showEmpty(); return; } sel = f; }
     state.sel = sel; stopShake(); stopBuildPlay(); hideRename(); stopBatch(); resetConfirmDelete(); engineErr = null;
@@ -1035,19 +1226,21 @@
     const parts = form.data.parts, title = formTitle(form);
     current = { title, sel, parts: null };
     showParts(parts, {});
-    const live = liveProvider(partsSig(parts), parts);
-    current.provider = makeProvider(live, null);
+    const live = null, sa = form.data.analysis && form.data.analysis[panelKey()];
+    if (sa && sa.T && sa.sig === partsSig(parts)) anaTables.set(anaKeyOf(parts), sa.T);       // analysed earlier on this computer and saved with the form
+    current.provider = makeProvider(live, () => anaTable(parts));
     const key = panelKey(), pk = presetKey(sel);
     if (pk && D.precomputed.includes(key)) {
       current.provider = pendingProvider;
       const cur = current;
       loadAnalysis(key).then(T => {
         if (current !== cur || panelKey() !== key) return;
-        current.provider = makeProvider(live, T && T[pk] ? T[pk] : null); updateUI();
+        current.provider = makeProvider(live, T && T[pk] ? T[pk] : () => anaTable(parts)); updateUI();
       });
     }
     if (pk && !(window.FH_DYN && window.FH_DYN[key])) loadDyn(key).then(t => { if (t && current && current.sel === sel) updateUI(); });
     markActive(); updateUI();
+    ensureOptimalLayout(sel);
   }
 
   function markActive() {
@@ -1375,7 +1568,12 @@
     if (msg) { createStatus.textContent = msg; return; }
     const nb = custom.bodies.filter(b => b.cubes.size).length;
     if (!nb) { createStatus.textContent = T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.'); return; }
-    if (custom.tiled) { const nO = A && A.overlapCells ? A.overlapCells.length : 0; createStatus.textContent = (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away. `) : '') + T(`割り付け完了：パネル ${custom.tiled.length} 枚` + (nb > 1 ? `（${nb}個の塊）` : '') + '。閉じた殻には必ず小さな欠けが2か所できます。形をクリックするとブロック表示に戻り、形を直せます（割り付けはやり直しになります）。',
+    if (custom.tiled) {
+      const K = {}; custom.bodies.forEach(b => { if (b.kinds) for (const [k, v] of Object.entries(b.kinds)) K[k] = (K[k] || 0) + v; });
+      const nW = (K.wallV || 0) + (K.wallH || 0), nR = (K.span || 0) + (K.one || 0) + (K.hang || 0);
+      const kTxt = custom.bodies.some(b => b.kinds) ? T(`構造的に最も強い並べ方を選びました：壁パネル${nW}枚のうち${K.wallV || 0}枚が縦向き` + (nR ? `、天井・屋根パネル${nR}枚のうち${K.span || 0}枚が両端（または両側）を壁で支持` + ((K.one || 0) + (K.hang || 0) ? `（残り${(K.one || 0) + (K.hang || 0)}枚は片側または摩擦のみで支持。この形では、どの並べ方でもこれ以上は両端で支えられません）` : '') : '') + '。',
+        `Strongest layout chosen: ${K.wallV || 0} of ${nW} wall panels stand upright` + (nR ? `, ${K.span || 0} of ${nR} roof/ceiling panels rest on walls at both ends (or sides)` + ((K.one || 0) + (K.hang || 0) ? ` (the other ${(K.one || 0) + (K.hang || 0)} rest on one side or on friction only – no layout of this form does better)` : '') : '') + '. ') : '';
+      const nO = A && A.overlapCells ? A.overlapCells.length : 0; createStatus.textContent = kTxt + (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away. `) : '') + T(`割り付け完了：パネル ${custom.tiled.length} 枚` + (nb > 1 ? `（${nb}個の塊）` : '') + '。閉じた殻には必ず小さな欠けが2か所できます。形をクリックするとブロック表示に戻り、形を直せます（割り付けはやり直しになります）。',
       `Layout complete: ${custom.tiled.length} panels` + (nb > 1 ? ` in ${nb} shells` : '') + '. Every closed shell always has two small notches at its corners. Click the form to go back to blocks and edit it (the layout will be redone).'); return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
     const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
@@ -1542,6 +1740,7 @@
     timeout: '割り付けの計算が時間内に終わりませんでした。形を小さくするか、もう一度試してください。',
     error: '割り付けの計算でエラーが起きました。',
   };
+  const optCache = new Map();   // cubes key -> structurally optimised layout
   let tileBusy = false;
   async function runTiling() {
     const bodies = custom.bodies.filter(b => b.cubes.size); if (!bodies.length) return;
@@ -1549,23 +1748,30 @@
     const stamp = JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()));
     try {
       for (let i = 0; i < bodies.length; i++) {
-        const b = bodies[i]; if (b.base) continue;
-        const cached = checkCache.get(cubesKey(b));
-        if (cached && cached.status === 'overlap') { b.base = cached.parts; continue; }
+        // every shell gets the structurally best layout (walls standing upright, roofs resting on walls at both ends),
+        // not just the first layout that closes
+        const b = bodies[i]; if (b.base && b.optimized) continue;
+        const cached = checkCache.get(cubesKey(b)), okey = cubesKey(b) + '|opt';
+        const done = optCache.get(okey);
+        if (done) { b.base = done.parts; b.optimized = true; b.kinds = done.kinds; continue; }
         if (cached && cached.status === 'ng' && !cached.relaxPending) { refreshCreateStatus(T((bodies.length > 1 ? `${i + 1}個目の塊を` : '') + '割り付けできませんでした：', 'Could not lay out ' + (bodies.length > 1 ? `shell ${i + 1}: ` : 'the panels: ')) + reason(cached.reason)); return; }
         if (checkRunning) { tilePool.cancel(); checkRunning = false; checkSeq++; }
         refreshCreateStatus(T(`パネルの並べ方を探しています…（${i + 1}/${bodies.length}個目の塊）`, `Searching for a panel layout… (shell ${i + 1} of ${bodies.length})`));
         const cubes = [...b.cubes].map(s => s.split(',').map(Number));
-        let r = cached && cached.relaxPending ? { ok: false, reason: 'infeasible' } : await tilePool.call({ type: 'tile', cubes, timeLimit: 40 });
+        const knownOverlap = cached && (cached.status === 'overlap' || cached.relaxPending);
+        let r = knownOverlap ? { ok: false, reason: 'infeasible' } : await tilePool.call({ type: 'tile', cubes, timeLimit: 40, optimize: true });
         if (stamp !== JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()))) return;
         let entry = exactEntry(r);
         if (entry.relaxPending) {
-          refreshCreateStatus(T('隙間なくは組めないため、パネルの重なりが最も少ない並べ方を探しています…', 'No exact layout exists; searching for the layout with the fewest overlaps…'));
-          r = await tilePool.call({ type: 'tile', cubes, timeLimit: 60, relax: true });
+          refreshCreateStatus(T('隙間なくは組めないため、パネルの重なりが最も少なく、構造的に最も良い並べ方を探しています…', 'No exact layout exists; searching for the strongest layout with the fewest overlaps…'));
+          r = await tilePool.call({ type: 'tile', cubes, timeLimit: 60, relax: true, optimize: true });
           if (stamp !== JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()))) return;
           entry = relaxEntry(r);
         }
-        checkCache.set(cubesKey(b), entry);
+        if (!r.ok && r.reason === 'timeout' && cached && cached.parts) r = { ok: true, parts: cached.parts };   // keep the layout found by the check
+        else checkCache.set(cubesKey(b), entry);
+        if (r.ok && r.optimized) optCache.set(okey, { parts: r.parts, kinds: r.kinds });
+        b.optimized = !!(r.ok && r.optimized); b.kinds = r.kinds || null;
         if (!r.ok) { refreshCreateStatus(T((bodies.length > 1 ? `${i + 1}個目の塊を` : '') + '割り付けできませんでした：', 'Could not lay out ' + (bodies.length > 1 ? `shell ${i + 1}: ` : 'the panels: ')) + reason(r.reason)); custom.active = custom.bodies.indexOf(b); renderBlocks(); return; }
         b.base = r.parts;
       }
@@ -1580,7 +1786,7 @@
       custom.tiled = parts; custom.bodies = bodies;
       current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null };
       showParts(parts, { keepOrigin: true, keepCamera: true });
-      current.provider = makeProvider(liveProvider(partsSig(parts), parts), null);
+      current.provider = makeProvider(null, () => anaTable(parts));
       blockGroup.visible = false; renderBlocks(); blockGroup.visible = false;
       refreshCreateStatus(); updateUI();
     } catch (err) { refreshCreateStatus(T('割り付けを実行できませんでした：', 'Could not run the layout: ') + engineError(err)); }
@@ -1649,7 +1855,7 @@
     if (tiled) {
       current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null };
       showParts(tiled, { keepOrigin: true, keepCamera: true });
-      current.provider = makeProvider(liveProvider(partsSig(tiled), tiled), null);
+      current.provider = makeProvider(null, () => anaTable(tiled));
       blockGroup.visible = false; refreshCreateStatus(); updateUI();
     }
     updateSaveBtn(); updateBrushLabels();
@@ -1691,6 +1897,8 @@
       name, parts: custom.tiled, panel: [state.panel.a, state.panel.t],
       bodies: custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true })),
     };
+    if (custom.bodies.every(b => b.optimized)) data.layoutOpt = LAYOUT_V;
+    { const tb = anaTables.get(anaKeyOf(custom.tiled)); if (tb) data.analysis = { [panelKey()]: { sig: partsSig(custom.tiled), T: compactT(tb) } }; }
     const prev = custom.id ? Store.get(custom.owner, custom.id) : null;
     if (prev) data.createdAt = prev.data.createdAt;
     saveFormBtn.disabled = true; saveFormBtn.textContent = T('保存中…', 'Saving…');
@@ -1732,7 +1940,7 @@
       leftPanelBadge.textContent = T(`${a}mm 格子`, `${a} mm grid`); updateBrushLabels();
       centerCreateGroup();
       const tiled = custom.tiled; customChanged(true);
-      if (tiled) { current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null }; showParts(tiled, { keepOrigin: true, keepCamera: true }); current.provider = makeProvider(liveProvider(partsSig(tiled), tiled), null); blockGroup.visible = false; updateUI(); }
+      if (tiled) { current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null }; showParts(tiled, { keepOrigin: true, keepCamera: true }); current.provider = makeProvider(null, () => anaTable(tiled)); blockGroup.visible = false; updateUI(); }
     }
     showPanelInfo();
   }
@@ -1902,7 +2110,7 @@
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。「3マス単位に揃える」をオンにすると3マスごとに揃います。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
       <li>「＋ 別の塊として積む」を押すと、次のクリックから別の閉じた殻（塊）を積み始めます。</li>
-      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。そのあと右側の「揺らす」で地震の揺れを試せます。</li></ul>`,
+      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「揺らす」で地震の揺れを試せます。</li></ul>`,
     colors: () => `<h3>青と赤の意味</h3><p>ブロックを置く前にかざした段階で、置いたあとの形を自動で調べます。</p><ul>
       <li><b style="color:#4f86e8">青</b>：同じパネルだけで、カットせず、重ならずに、閉じた殻として組める形です。</li>
       <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
@@ -1956,7 +2164,7 @@
       <p>形全体が地面の上を滑ることは、パネルが外れないので判定には入れず、別に「形全体が地面を滑った距離」として表示します。</p>
       <p>ギャラリーの基本の形は、パネル880×2400×120、パネルどうしの摩擦0.40、地面に置いただけ（摩擦0.4）、揺れの向き0°で計算済みです。条件を変えたときや、つくった形は「揺らす」でその場で計算します。</p>`,
     friction: () => `<h3>パネルどうしの摩擦係数</h3><p>パネルどうしが滑り始めるときの、押しつける力に対する横向きの力の割合です。OSB の表面や EPS の切り口どうしでは0.3〜0.5程度で、表面の状態や湿り気で変わります。滑り出したあとは、この値の0.75倍として計算します。</p>`,
-    static: () => `<h3>ゆっくり押したときの限界（簡易計算）</h3><p>地震の揺れを、ゆっくりと一定に増えていく横向きの力に置き換えて、パネルが動き出す限界を求める簡易な計算です（数値は、自重に対する横向きの力の割合）。</p><p>この方法は、パネルどうしを押しつけ合う力を都合よく仮定できてしまうため、摩擦だけで留まっているパネルがある形では強めに出ます。また、実際の地震は短い時間で向きが変わるため、この値を少し超えても倒れるとは限りません。判定には上の「揺らす」の結果を使ってください。「震度に直すと」は、標準の揺れの最大加速度がこの値に達する震度です。</p>`,
+    static: () => `<h3>ゆっくり押したときの限界（簡易計算）</h3><p>地震の揺れを、ゆっくりと一定に増えていく横向きの力に置き換えて、パネルが動き出す限界を求める簡易な計算です（数値は、自重に対する横向きの力の割合）。</p><p>この方法は、パネルどうしを押しつけ合う力を都合よく仮定できてしまうため、摩擦だけで留まっているパネルがある形では強めに出ます。また、実際の地震は短い時間で向きが変わるため、この値を少し超えても倒れるとは限りません。判定には上の「揺らす」の結果を使ってください。「震度に直すと」は、標準の揺れの最大加速度がこの値に達する震度です。</p><p>ギャラリーの形は計算済みです。自分でつくった形は「解析する」を押すと、開いているパソコンのCPUで、摩擦・地面・揺れの向きのすべての条件と、震度5弱〜7の揺れをまとめて計算します。終わると、条件を変えてもすぐに結果が出ます。</p>`,
   };
   const FORM_EN = {
     S1: 'A bridge built from two closed shells that corbel out from each bank and lean on each other at the crown – the principle of Japan’s Saruhashi bridge.',
@@ -1981,7 +2189,7 @@
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Turn on “Snap to 3-cell grid” to place them every three cells. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
       <li>“+ Start a separate shell” makes your next click begin a new, separate closed shell.</li>
-      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Then use Shake on the right to test the form in an earthquake.</li></ul>`,
+      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use Shake on the right to test the form in an earthquake.</li></ul>`,
     colors: () => `<h3>What blue and red mean</h3><p>As soon as you hover over a spot, the page checks the shape you would get by placing the block there.</p><ul>
       <li><b style="color:#4f86e8">Blue</b>: the shape can be closed with this single panel type – no cutting and no overlaps.</li>
       <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
@@ -2035,7 +2243,7 @@
       <p>Sliding of the whole form across the ground does not separate any panels, so it is not part of the grade; it is shown separately as “Sliding of the whole form”.</p>
       <p>The basic forms in the gallery are precomputed for a 880×2400×120 panel, panel friction 0.40, resting on the ground (friction 0.4), and direction 0°. With other settings, or for forms you build, Shake computes the result on the spot.</p>`,
     friction: () => `<h3>Panel-to-panel friction</h3><p>The ratio of the sideways force needed to start panels sliding to the force pressing them together. Between OSB surfaces and cut EPS faces it is about 0.3–0.5, depending on the surface and on moisture. Once sliding, the model uses 0.75 of this value.</p>`,
-    static: () => `<h3>Limit under a slowly applied push (simplified)</h3><p>A quick check that replaces the earthquake by a sideways force growing slowly and steadily, and finds the force at which panels start to move (shown as a fraction of the form’s weight).</p><p>This method is free to assume convenient clamping forces between panels, so it overrates forms that have panels held only by friction. Real earthquakes also reverse direction within fractions of a second, so going slightly beyond this value does not necessarily bring a form down. Use the Shake results above for judgements. “As JMA intensity” is the intensity at which the standard motion’s peak acceleration reaches this value.</p>`,
+    static: () => `<h3>Limit under a slowly applied push (simplified)</h3><p>A quick check that replaces the earthquake by a sideways force growing slowly and steadily, and finds the force at which panels start to move (shown as a fraction of the form’s weight).</p><p>This method is free to assume convenient clamping forces between panels, so it overrates forms that have panels held only by friction. Real earthquakes also reverse direction within fractions of a second, so going slightly beyond this value does not necessarily bring a form down. Use the Shake results above for judgements. “As JMA intensity” is the intensity at which the standard motion’s peak acceleration reaches this value.</p><p>The gallery forms are precomputed. For your own forms, press Analyse: this computer’s CPU then works out every friction, ground and direction case together with the shaking at intensities 5 Lower to 7, after which any change of the settings shows its result at once.</p>`,
     order: () => `<h3>Assembly sequence</h3><p>The order follows one fixed site rule, applied <b>mechanically</b> and the same way for every form:</p><ol>
       <li><b>Floor:</b> all floor panels of the tier go in first.</li>
       <li><b>Walls:</b> then the walls of the tier, from the bottom up; at each height, <b>corner walls (those locking into a wall at right angles) first</b>.</li>

@@ -396,6 +396,7 @@
             const t = tileGeom(A, u, v);
             if (t.squares[off] !== key) continue;
             if (!t.squares.every(s => S.has(s))) continue;
+            t.kind = tileKind(t, S, cset);
             cand.set(k3(A) + '|' + k3(u) + '|' + k3(v), t);
           }
         }
@@ -404,9 +405,40 @@
     return { S, Ecnt, verts, tiles: [...cand.values()], F, V: verts.size };
   }
 
+  // Structural character of a placed panel, used to pick the strongest of the possible layouts:
+  //  wall: 'wallV' (long side vertical: carries the roof straight down to the ground, no horizontal joint across the
+  //        wall to slide on) or 'wallH' (lying on its side);
+  //  roof / ceiling (solid below): 'span' (both ends, or both long sides, rest on walls), 'one' (one end or side on
+  //        a wall: the rest hangs on finger friction), 'hang' (rests on no wall at all);
+  //  underside (solid above): 'base' (on the ground) or 'soffit'.
+  // kinds (and structural cost) of an existing layout of one closed shell: cubes + its panels at offset 0
+  function layoutKinds(cubes, baseParts) {
+    const S = surfaceOf(cubes), cset = new Set(cubes.map(k3)), kinds = {}; let cost = 0;
+    for (const p of baseParts) {
+      const t = tileGeom([p[6] / 6, p[7] / 6, p[8] / 6], p.slice(0, 3), p.slice(3, 6));
+      if (!t.squares.every(sq => S.has(sq))) return null;
+      const k = tileKind(t, S, cset); kinds[k] = (kinds[k] || 0) + 1; cost += KIND_COST[k] || 0;
+    }
+    return { kinds, cost };
+  }
+  function tileKind(t, S, cset) {
+    const n = [0, 1, 2].find(k => !t.u[k] && !t.v[k]);
+    if (n !== 2) return t.v[2] ? 'wallV' : 'wallH';
+    const ps = t.squares.map(sq => S.get(sq)[1]), z = ps[0][2];
+    const below = p => [p[0], p[1], z - 1];
+    if (cset.zmin == null) cset.zmin = Math.min(...[...cset].map(k => +k.split(',')[2]));
+    if (!cset.has(k3(below(ps[0])))) return z <= cset.zmin ? 'base' : 'soffit';
+    const out = (c, d) => !cset.has(k3(add3(c, d)));
+    const e0 = out(below(ps[0]), sc3(t.v, -1)), e1 = out(below(ps[2]), t.v);
+    const s0 = ps.every(p => out(below(p), sc3(t.u, -1))), s1 = ps.every(p => out(below(p), t.u));
+    if ((e0 && e1) || (s0 && s1)) return 'span';
+    return e0 || e1 || s0 || s1 ? 'one' : 'hang';
+  }
+
   // relax: allow a corner cube (lattice vertex) to be claimed by more than one panel, i.e. panels overlap there;
   // the number of such overlaps is minimised (exact layouts have none)
-  function tilingLP(prob, seed, relax) {
+  const KIND_COST = { wallV: 0, wallH: 1, span: 0, one: 2, hang: 3, base: 0, soffit: 0 };
+  function tilingLP(prob, seed, relax, optimize) {
     const { S, Ecnt, verts, tiles } = prob;
     const sqRows = new Map([...S.keys()].map(k => [k, []]));
     const eRows = new Map(); for (const [e, c] of Ecnt) if (c === 2) eRows.set(e, []);
@@ -418,7 +450,7 @@
       t.squares.forEach(s => sqRows.get(s).push([1, k]));
       t.edges.forEach(([e, typ]) => { const R = eRows.get(e); if (R) R.push([typ === 'R' ? 1 : -1, k]); });
       t.owned.forEach(o => { const R = vRows.get(o); if (R) R.push([1, k]); });
-      obj.push([1 + rnd() * 1e-3, k]);
+      obj.push([1 + (optimize ? KIND_COST[t.kind] || 0 : 0) + rnd() * 1e-3, k]);
     });
     const slack = [];
     const term = (L) => { let s = '', n = 0; for (const [c, k] of L) { s += (c >= 0 ? ' + ' : ' - ') + Math.abs(c) + ' t' + k; if (++n % 10 === 0) s += '\n  '; } return s; };
@@ -494,30 +526,32 @@
     return { ok, offs };
   }
 
-  function solveTiling(highs, cubes, timeLimit, relax) {
+  // optimize: search for the structurally best layout (KIND_COST) instead of stopping at the first one found
+  function solveTiling(highs, cubes, timeLimit, relax, optimize) {
     const prob = tilingProblem(cubes);
     if (prob.error) return { ok: false, reason: prob.error, F: prob.F };
     if (!prob.tiles.length) return { ok: false, reason: 'infeasible', F: prob.F };
-    const lp = tilingLP(prob, 7, relax);
+    const lp = tilingLP(prob, 7, relax, optimize);
     let sol;
-    try { sol = highs.solve(lp, { time_limit: timeLimit || 30, mip_rel_gap: relax ? 1e-4 : 1 }); }
+    try { sol = highs.solve(lp, { time_limit: timeLimit || 30, mip_rel_gap: relax || optimize ? 1e-4 : 1 }); }
     catch (e) { return { ok: false, reason: 'error', msg: String(e) }; }
     if (sol.Status === 'Infeasible') return { ok: false, reason: 'infeasible', F: prob.F };
     const chosen = prob.tiles.filter((t, k) => sol.Columns['t' + k] && sol.Columns['t' + k].Primal > 0.5);
     if (sol.Status !== 'Optimal' && chosen.length * 3 !== prob.F) return { ok: false, reason: 'timeout', F: prob.F };
     const own = new Map(); chosen.forEach(t => t.owned.forEach(o => own.set(o, (own.get(o) || 0) + 1)));
     const overlaps = [...own.entries()].filter(([, c]) => c > 1).map(([o]) => o.split(',').map(Number));
-    return { ok: true, parts: chosen.map(t => tileToPart(t, 0)), F: prob.F, holes: prob.V - prob.F, overlaps, relaxed: !!relax };
+    const kinds = {}; chosen.forEach(t => { kinds[t.kind] = (kinds[t.kind] || 0) + 1; });
+    return { ok: true, parts: chosen.map(t => tileToPart(t, 0)), F: prob.F, holes: prob.V - prob.F, overlaps, relaxed: !!relax, optimized: !!optimize, optimal: sol.Status === 'Optimal', kinds };
   }
 
   const API = { PROFILE, PART, partCells, Metric, partOff, realX, realOverlap, needsRefined, partsToBodies, resolveOffsets, tileGeom, assemblyOrder, contactModel, capacityLP, solveCapacity,
-    tilingProblem, tilingLP, solveTiling, surfaceOf, cross };
+    tilingProblem, tilingLP, solveTiling, surfaceOf, cross, tileKind, KIND_COST, layoutKinds };
   root.FH = API;
   if (typeof module === 'object' && module.exports) module.exports = API;
 
   // ------------------------------------------------------------------ worker entry
   if (typeof WorkerGlobalScope !== 'undefined' && root instanceof WorkerGlobalScope) {
-    let highsP = null;
+    let highsP = null; const modelMemo = { k: null, m: null };
     const getHighs = () => {
       if (!highsP) {
         highsP = new Promise((res, rej) => {
@@ -564,10 +598,12 @@
       try {
         const highs = await getHighs();
         if (msg.type === 'tile') {
-          const r = solveTiling(highs, msg.cubes, msg.timeLimit, msg.relax);
+          const r = solveTiling(highs, msg.cubes, msg.timeLimit, msg.relax, msg.optimize);
           root.postMessage({ id: msg.id, type: 'tile', result: r });
         } else if (msg.type === 'analyze') {
-          const model = contactModel(msg.parts, Metric(msg.panel[0], msg.panel[1]));
+          const mk = msg.sig ? msg.sig + '|' + msg.panel.join('_') : null;      // the analysis sends one direction per call: build the model once
+          let model = mk && modelMemo.k === mk ? modelMemo.m : null;
+          if (!model) { model = contactModel(msg.parts, Metric(msg.panel[0], msg.panel[1])); if (mk) { modelMemo.k = mk; modelMemo.m = model; } }
           const out = {};
           for (const d of msg.dirs) {
             out[d] = solveCapacity(highs, model, msg.mu, msg.muGround, d);

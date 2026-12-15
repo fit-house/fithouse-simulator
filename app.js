@@ -57,10 +57,12 @@
   // long notes: the first sentence stays visible as the heading, the rest opens with a “詳しく / Details” toggle
   function noteBox(el) {
     let text = '';
+    if (!el.textContent.trim()) el.hidden = true;      // an empty note takes no space
     const render = () => {
       const t = text || '', ja = /[。]/.test(t);
       let i = ja ? t.indexOf('。') + 1 : (() => { const m = /[.!?](\s|$)/.exec(t.slice(20)); return m ? 20 + m.index + 1 : 0; })();
       const head = i > 0 ? t.slice(0, i).trim() : t, rest = i > 0 ? t.slice(i).trim() : '';
+      el.hidden = !t;
       if (rest.length < 12) { el.textContent = t; return; }
       const d = el.querySelector('details.note-more'), open = !!(d && d.open);
       el.innerHTML = `<span class="note-head">${esc(head)}</span><details class="note-more"${open ? ' open' : ''}><summary>${esc(T('詳しく', 'Details'))}</summary><div>${esc(rest)}</div></details>`;
@@ -740,6 +742,7 @@
     if (ana && (!has || partsSig(current.parts) !== ana.sig || panelKey() !== ana.pkey)) cancelAnalysis();   // the form changed: stop
     anaBox.hidden = !has; if (!has) return;
     if (ana) {
+      showBasis(false);
       const part = [...ana.partial.values()].reduce((a, b) => a + b, 0), p = Math.min(1, (ana.done + part) / ana.total), el = (performance.now() - ana.started) / 1000;
       const eta = p > 0.03 && el > 3 ? el / p * (1 - p) : null;
       const fmt = s => s < 90 ? T(`${Math.max(1, Math.ceil(s))}秒`, `${Math.max(1, Math.ceil(s))} s`) : T(`${Math.ceil(s / 60)}分`, `${Math.ceil(s / 60)} min`);
@@ -753,16 +756,73 @@
     const sr = staticReady(), qr = quakeReady();
     if (sr && qr) {
       anaBtnText.textContent = T('解析済み', 'Analysed'); anaBtn.disabled = true;
-      anaNote.textContent = T('震度・揺れの向き・摩擦・地面の条件を自由に変えて試せます。「揺らす」で動きを再生できます（解析した条件はすぐ再生、それ以外はその場で計算）。', 'Change intensity, direction, friction and ground freely. Shake replays the motion (at once for analysed conditions, computed on the spot otherwise).');
+      anaNote.textContent = '';
+      showBasis(true);
     } else {
+      showBasis(false);
       anaBtn.disabled = false;
       anaBtnText.textContent = sr ? T('この条件で全部の震度を解析する', 'Analyse every intensity for these settings') : T('解析する', 'Analyse');
       anaNote.textContent = anaErr ? T('解析できませんでした：', 'The analysis failed: ') + anaErr
-        : sr ? T('揺れの条件を変えたので、震度5弱〜7の揺れをこの条件で計算し直せます。', 'The shaking settings changed: the intensities 5 Lower to 7 can be recomputed for them.')
-        : T('このパソコンのCPUで、崩壊しやすさ（摩擦・地面・向きのすべての条件）と、震度5弱〜7の揺れをまとめて計算します。', 'Computes, on this computer’s CPU, how easily the form collapses (every friction, ground and direction) and its shaking at intensities 5 Lower to 7.');
+        : '';
     }
   }
   anaBtn.addEventListener('click', runAnalysis);
+
+  // ---- “解析の根拠と指標”: what the analysis did, the standards and values it rests on, and this form's results
+  const anaBasis = $('anaBasis'), anaBasisBody = $('anaBasisBody');
+  function showBasis(on) {
+    anaBasis.hidden = !on; if (!on) return;
+    const html = basisHTML(); if (anaBasisBody.innerHTML !== html) anaBasisBody.innerHTML = html;
+  }
+  function basisHTML() {
+    const pp = metric.panel, tmm = state.panel.t, n = current && current.parts ? current.parts.length : 0, hc = n ? hangCount() : null;
+    const rec = recOf('std'), sc = L => Math.pow(10, (L.I - rec.I) / 2);
+    const gk = gkFor(state.fixed, state.ground), p = provider();
+    const lam = (g, d) => { const v = p ? p.lambda(state.friction, g, d) : null; return v == null || isNaN(v) ? null : v; };
+    const lams = DIRS.map(d => lam(gk, d)).filter(v => v != null), lamMin = lams.length ? Math.min(...lams) : null;
+    const f2 = v => v == null ? '—' : v.toFixed(2);
+    const gkTxt = gk === 'fixed' ? T('基礎に固定', 'anchored') : T(`地面の摩擦${gVal(gk).toFixed(1)}`, `ground friction ${gVal(gk).toFixed(1)}`);
+    const gradeSym = ['○', '△', '▲', '×'];
+    const rows = LEVELS.map(L => { const r = quakeResult(state.rec, L.I); return `<tr><td>${esc(L.label)}</td><td>${Math.round(rec.pgaH * sc(L))} / ${Math.round((rec.pgaV || 0) * sc(L))}</td><td title="${r ? esc(GRADES[r.grade].label) : ''}">${r ? gradeSym[r.grade] : '—'}</td><td>${r ? r.joint.toFixed(1) : '—'}</td><td>${r ? Math.round(r.slide) : '—'}</td></tr>`; }).join('');
+    const cond = T(`${state.fixed ? '基礎に固定' : `地面に置いただけ（地面の摩擦${state.ground.toFixed(1)}）`}、パネルどうしの摩擦${state.friction.toFixed(2)}、揺れの向き${state.direction}°、すき間 各面${state.clear}mm、ビス${state.screws ? '各接合1本' : 'なし'}`,
+      `${state.fixed ? 'anchored' : `resting on the ground (ground friction ${state.ground.toFixed(1)})`}, panel friction ${state.friction.toFixed(2)}, direction ${state.direction}°, play ${state.clear} mm per face, ${state.screws ? 'one screw per joint' : 'no screws'}`);
+    if (LANG === 'en') return `
+      <h4>This form</h4><p>${n} panels of ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])} mm${hc ? `, ${(hc.mass / 1000).toFixed(1)} t in all` : ''}. Conditions: ${esc(cond)}.</p>
+      <table class="basis-table"><tr><th>JMA</th><th>gal H/Z</th><th>Grade</th><th>Slip</th><th>Slide</th></tr>${rows}</table><p class="basis-cap">Peak ground acceleration horizontal / Z (gal); largest slip between panels and sliding of the whole form (mm). ○ no damage, △ minor, ▲ damaged, × risk of collapse.</p>
+      <p>Slow push (static limit): ${f2(lamMin)} × weight in the weakest direction (${esc(gkTxt)}), ${f2(fixedLambda())} when anchored.</p>
+      <h4>1. Shaking over time (judgement)</h4><ul>
+        <li>Method: discrete element method (DEM). Every panel is a rigid body with 6 degrees of freedom; the finger joints touch through contact points with springs, damping and Coulomb friction (static/kinetic 0.75). The ground motion is applied as inertial forces for 30 s.</li>
+        <li>Panel: structural insulated panel, 12 mm OSB skins (density 640 kg/m³, JAS structural panel; in-plane E 3.5 GPa and strength 15 MPa after EN 12369-1 OSB/3) on an EPS 100 core (20 kg/m³; compressive stress at 10 % ≥ 100 kPa, EN 13163). Faces bear on the EPS, which yields at 0.85 × CS(10) and is crushed permanently; edges bear on the OSB.</li>
+        <li>Friction: panel to panel ${state.friction.toFixed(2)} (default 0.40, wood on wood); ground ${state.fixed ? 'anchored' : state.ground.toFixed(1)} (default 0.4, timber on concrete, EN 1995-2). Play of ${state.clear} mm per face for hand-cut joints. ${state.screws ? 'One wood screw per joint (Kser after EN 1995-1-1).' : 'No screws: panels are held only by contact and friction.'}</li>
+        <li>Grades: ○ No damage – slip between panels under 2 mm; △ Minor – slip over 2 mm or rocking uplift over 5 mm; ▲ Damaged – slip over 10 mm, residual slip over 5 mm, or EPS crushed over 5 mm; × Risk of collapse – a finger joint comes out by more than half the thickness (${tmm / 2} mm). Sliding of the whole form on the ground is reported separately.</li>
+        <li>Weak-point colour: the largest slip of each panel against its neighbours (2 / 10 / 60 mm steps). Floor panels lying on the ground do not take the slip of the panels standing on them.</li></ul>
+      <h4>2. Ground motion</h4><ul>
+        <li>Horizontal X and Y: one standard simulated motion fitted to the design spectrum of the Japanese building code (MOC Notification No. 1461, 2000).</li>
+        <li>Vertical Z: shape of the Eurocode 8 vertical spectrum (EN 1998-1 3.2.2.3, Type 1) at 2/3 of the horizontal level (customary V/H in Japanese practice); peak about 0.65 of the horizontal.</li>
+        <li>Scaled so that the JMA instrumental intensity (computed from all three components with the JMA method) sits in the middle of each class: 5 Lower 4.75, 5 Upper 5.25, 6 Lower 5.75, 6 Upper 6.25, 7 6.75.</li></ul>
+      <h4>3. Slow push (static limit, reference)</h4><ul>
+        <li>Lower-bound limit analysis by linear programming (HiGHS): rigid panels, contacts that only push (no tension) with Coulomb friction. The sideways force is raised in proportion to each panel's weight until no balanced set of contact forces exists; the result is that force as a fraction of the weight.</li>
+        <li>Computed for 8 directions × 5 panel frictions (0.2–0.6) × 4 ground conditions; values in between are interpolated. It can overrate friction-held panels, so the judgement uses the shaking above.</li></ul>
+      <h4>Limits</h4><p>No shaking-table test has been made yet. Rigid panels, idealised contacts and a single standard motion are simplifications; real earthquakes of the same intensity differ. A structural engineer should check any real building.</p>`;
+    return `
+      <h4>この形</h4><p>パネル${n}枚（${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}mm）${hc ? `、重さ ${(hc.mass / 1000).toFixed(1)} t` : ''}。条件：${esc(cond)}。</p>
+      <table class="basis-table"><tr><th>震度</th><th>gal 水平/Z</th><th>判定</th><th>ずれ</th><th>滑り</th></tr>${rows}</table><p class="basis-cap">地面の最大加速度（水平／Z、gal）、パネルどうしの最大のずれと形全体の滑り（mm）。○無被害・△軽微・▲損傷・×倒壊の恐れ。</p>
+      <p>ゆっくり押したときの限界：最も弱い向きで自重の ${f2(lamMin)} 倍（${esc(gkTxt)}）、基礎に固定すると ${f2(fixedLambda())} 倍。</p>
+      <h4>1. 地震の揺れ（判定に使う計算）</h4><ul>
+        <li>方法：個別要素法（DEM）。パネル1枚ずつを6自由度の剛体とし、ほぞの接触点にばね・減衰・クーロン摩擦（動摩擦は静摩擦の0.75倍）を置いて、30秒間の地面の揺れを慣性力として与えます。</li>
+        <li>パネル：OSB 12mm（密度640kg/m³、JAS構造用パネル。面内のヤング係数3.5GPa・強さ15MPaはEN 12369-1 OSB/3による）で EPS100（密度20kg/m³、10%圧縮応力100kPa以上、EN 13163）を挟んだ断熱パネル。面どうしの接触はEPSが受け、0.85×CS(10)で降伏してつぶれが残ります。小口どうしはOSBが受けます。</li>
+        <li>摩擦：パネルどうし ${state.friction.toFixed(2)}（既定0.40、木どうし）、地面 ${state.fixed ? '固定' : state.ground.toFixed(1)}（既定0.4、木とコンクリート、EN 1995-2）。手加工のほぞを想定し、各面 ${state.clear}mm のすき間。${state.screws ? '各接合にビス1本（すべり係数はEN 1995-1-1による）。' : 'ビスなし：接触と摩擦だけで留まります。'}</li>
+        <li>判定：○無被害＝パネルどうしのずれ2mm未満／△軽微＝ずれ2mm超、または浮き上がり5mm超／▲損傷＝ずれ10mm超、揺れのあとに残るずれ5mm超、またはEPSのつぶれ5mm超／×倒壊の恐れ＝ほぞが厚みの半分（${tmm / 2}mm）以上外れる。形全体が地面を滑る量は別に表示します。</li>
+        <li>脆弱部の色：各パネルが隣のパネルとずれた最大の量（2・10・60mmで段階分け）。地面に置いた床パネルは、上に立つパネルのずれを受け持たないものとして色を付けます。</li></ul>
+      <h4>2. 入力する揺れ</h4><ul>
+        <li>水平X・Y：建築基準法の告示（平成12年建設省告示第1461号）の設計用スペクトルの形に合わせた標準の模擬地震動。</li>
+        <li>上下Z：欧州の耐震規準 Eurocode 8（EN 1998-1 3.2.2.3、タイプ1）の上下動スペクトルの形で、強さは水平の2/3（日本の実務で慣用の比）。最大加速度は水平のおよそ0.65倍。</li>
+        <li>気象庁の「計測震度の算出方法」（3方向の揺れから計算）で、各震度の真ん中（5弱4.75・5強5.25・6弱5.75・6強6.25・7 6.75）になるよう大きさを合わせています。</li></ul>
+      <h4>3. ゆっくり押したときの限界（参考）</h4><ul>
+        <li>線形計画法（HiGHS）による極限解析（下界定理）。パネルを剛体、接触は押す力（引張なし）とクーロン摩擦だけを伝えるものとし、各パネルの重さに比例する横向きの力を、釣り合う接触力が存在しなくなるまで増やします。値はそのときの横力と自重の比です。</li>
+        <li>8方向 × パネルどうしの摩擦5段階（0.2〜0.6） × 地面4条件を計算し、その間は補間しています。摩擦だけで留まるパネルを強めに見積もることがあるため、判定には上の揺れの計算を使います。</li></ul>
+      <h4>限界</h4><p>振動台での実験による確認はまだしていません。剛体・理想化した接触・1種類の標準の揺れによる簡略化を含み、同じ震度でも実際の地震では結果が変わります。実際に建てる前には、構造の専門家による確認が必要です。</p>`;
+  }
   const Q = { job: null, cond: null, t: [], f: [], rel: [], com: null, dur: 0, dt: 0, playing: false, playT: 0, done: false, result: null, progress: 0, err: null, n: 0, started: 0 };
   function resetPose() {
     if (!A || !A.posed) return;
@@ -1615,12 +1675,9 @@
     const nb = custom.bodies.filter(b => b.cubes.size).length;
     if (!nb) { createStatus.textContent = T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.'); return; }
     if (custom.tiled) {
-      const K = {}; custom.bodies.forEach(b => { if (b.kinds) for (const [k, v] of Object.entries(b.kinds)) K[k] = (K[k] || 0) + v; });
-      const nW = (K.wallV || 0) + (K.wallH || 0), nR = (K.span || 0) + (K.one || 0) + (K.hang || 0);
-      const kTxt = custom.bodies.some(b => b.kinds) ? T(`構造的に最も強い並べ方を選びました：壁パネル${nW}枚のうち${K.wallV || 0}枚が縦向き` + (nR ? `、天井・屋根パネル${nR}枚のうち${K.span || 0}枚が両端（または両側）を壁で支持` + ((K.one || 0) + (K.hang || 0) ? `（残り${(K.one || 0) + (K.hang || 0)}枚は片側または摩擦のみで支持。この形では、どの並べ方でもこれ以上は両端で支えられません）` : '') : '') + '。',
-        `Strongest layout chosen: ${K.wallV || 0} of ${nW} wall panels stand upright` + (nR ? `, ${K.span || 0} of ${nR} roof/ceiling panels rest on walls at both ends (or sides)` + ((K.one || 0) + (K.hang || 0) ? ` (the other ${(K.one || 0) + (K.hang || 0)} rest on one side or on friction only – no layout of this form does better)` : '') : '') + '. ') : '';
-      const nO = A && A.overlapCells ? A.overlapCells.length : 0; createStatus.textContent = kTxt + (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away. `) : '') + T(`割り付け完了：パネル ${custom.tiled.length} 枚` + (nb > 1 ? `（${nb}個の塊）` : '') + (custom.removed.length ? `、うち${custom.removed.length}枚を外しています` : '') + '。閉じた殻には必ず小さな欠けが2か所できます。形をクリックするとブロック表示に戻り、形を直せます（割り付けはやり直しになります）。',
-      `Layout complete: ${custom.tiled.length} panels` + (nb > 1 ? ` in ${nb} shells` : '') + (custom.removed.length ? `, ${custom.removed.length} taken out` : '') + '. Every closed shell always has two small notches at its corners. Click the form to go back to blocks and edit it (the layout will be redone).'); return; }
+      const nO = A && A.overlapCells ? A.overlapCells.length : 0;
+      createStatus.textContent = nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away.`) : '';
+      return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
     const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
     const nOk = st.filter(x => x.status === 'ok').length, ng = st.filter(x => x.status === 'ng'), nChk = st.filter(x => x.status === 'checking').length;
@@ -1855,16 +1912,16 @@
 
   const reason = k => (T(REASONS, REASONS_EN)[k] || k);
   const REASONS_EN = {
-    nonmanifold: 'Some blocks touch only along an edge or at a corner. Make them meet face to face (use “+ Start a separate shell” if you want them to be separate shells).',
-    disconnected: 'The blocks form separate disconnected pieces. Connect them face to face, or use “+ Start a separate shell” to build them as separate shells.',
+    nonmanifold: 'Some blocks touch only along an edge or at a corner. Make them meet face to face.',
+    disconnected: 'The blocks form separate disconnected pieces. Connect them face to face.',
     area: 'A shell has a surface area that is not a multiple of 3 cells. Add or remove blocks (3×3×3 blocks make this easier).',
     infeasible: 'No layout of these panels can close this shape as one shell, even allowing panel corners to overlap (every possible layout is searched).',
     timeout: 'The layout search did not finish in time. Try a smaller form or try again.',
     error: 'The layout search hit an error.',
   };
   const REASONS = {
-    nonmanifold: 'ブロックどうしが「辺」や「点」だけで接している所があります。面どうしで接するように直してください（別々の塊にしたい場合は「＋ 別の塊として積む」を使ってください）。',
-    disconnected: 'ブロックが複数の離れた塊に分かれています。面どうしでつなげるか、「＋ 別の塊として積む」で別々の塊にしてください。',
+    nonmanifold: 'ブロックどうしが「辺」や「点」だけで接している所があります。面どうしで接するように直してください。',
+    disconnected: 'ブロックが複数の離れた塊に分かれています。面どうしでつなげてください。',
     area: '表面のマス数が3の倍数ではない塊があります。ブロックを足すか減らしてください（3×3×3マスのブロックを使うと揃いやすくなります）。',
     infeasible: 'この形は、パネルの角の重なりを許しても、1つの閉じた殻としては組めません（考えられる並べ方をすべて調べています）。',
     timeout: '割り付けの計算が時間内に終わりませんでした。形を小さくするか、もう一度試してください。',
@@ -2237,9 +2294,8 @@
     create: () => `<h3>つくるの使い方</h3><ul>
       <li>地面かブロックの面をクリックすると、選んだブロックを積めます。右クリック（または Alt を押しながらクリック）で取り除きます。Alt を押している間は消える範囲が赤く表示されます。</li>
       <li>ドラッグで視点を回します（地面の下に回り込んで、下から見上げることもできます）。Shiftを押しながらドラッグ（またはホイールを押しながらドラッグ）すると、CADソフトのように視点を平行に移動できます。スクロールで拡大・縮小します。</li>
-      <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。「3マス単位に揃える」をオンにすると3マスごとに揃います。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
+      <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
-      <li>「＋ 別の塊として積む」を押すと、次のクリックから別の閉じた殻（塊）を積み始めます。</li>
       <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「揺らす」で計算できます（「1枚戻す」「すべて戻す」で元に戻せます。保存すると外した状態も記録されます）。</li>
       <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれます。揺らした結果を表示していれば、ずれの大きさで色分けされます。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「揺らす」で地震の揺れを試せます。</li></ul>`,
@@ -2319,9 +2375,8 @@
     create: () => `<h3>How to use Build</h3><ul>
       <li>Click the ground or the face of a block to add the selected block. Right-click (or Alt+click) a block to remove it; holding Alt highlights the cells to be removed in red.</li>
       <li>Drag to orbit the view (you can also go below the ground and look up). Shift+drag (or drag with the middle button) moves the view, as in CAD software. Scroll to zoom.</li>
-      <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Turn on “Snap to 3-cell grid” to place them every three cells. Press keys <b>1–4</b> to switch block types.</li>
+      <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
-      <li>“+ Start a separate shell” makes your next click begin a new, separate closed shell.</li>
       <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Put one back” / “Put all back” undo this; saving keeps the panels taken out).</li>
       <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, coloured by joint slip when a shaking result is shown.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use Shake on the right to test the form in an earthquake.</li></ul>`,

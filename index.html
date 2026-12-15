@@ -961,12 +961,24 @@
   .ana-meta { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--ink-caption); font-variant-numeric: tabular-nums; }
   .ana-meta #anaPct { color: var(--ink-primary); font-size: 14px; }
   .ana-note { margin: 0; }
+  #snapBtn[hidden], #addBodyBtn[hidden], .create-hint[hidden] { display: none; }
   .remove-box { display: flex; flex-direction: column; gap: 6px; }
   .remove-box[hidden] { display: none; }
   .remove-row { display: flex; gap: 6px; }
   .remove-row .ghost-btn { flex: 1; }
   #removeModeBtn.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
   .remove-info { margin: 0; }
+  .ana-basis[hidden] { display: none; }
+  .ana-basis > div { font-size: 12px; line-height: 1.6; color: var(--ink-caption); background: var(--bg-card); border-radius: var(--radius-card); padding: 10px 12px; }
+  .ana-basis h4 { margin: 10px 0 4px; font-size: 12px; color: var(--ink-primary); }
+  .ana-basis h4:first-child { margin-top: 0; }
+  .ana-basis p { margin: 4px 0; }
+  .ana-basis ul { margin: 4px 0; padding-left: 16px; }
+  .ana-basis li { margin: 2px 0; }
+  .basis-table { width: 100%; border-collapse: collapse; font-size: 11px; margin: 6px 0; font-variant-numeric: tabular-nums; }
+  .basis-table th, .basis-table td { border-bottom: 1px solid var(--border-light); padding: 3px 4px; text-align: left; white-space: nowrap; }
+  .basis-cap { font-size: 11px; color: var(--ink-subtle); }
+  .basis-table th { color: var(--ink-primary); font-weight: 700; }
   .note-head { font-weight: 700; color: var(--ink-primary); }
   .note-more { margin-top: 6px; }
   .note-more summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--ink-caption); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--bg-card); border: 1px solid var(--border-light); user-select: none; }
@@ -1118,8 +1130,8 @@
               <span class="wood-dot"></span>
               <span data-brush-label="1">1マス</span>
             </button>
-            <button class="ghost-btn" id="snapBtn" aria-pressed="false">3マス単位に揃える：オフ</button>
-            <button class="ghost-btn" id="addBodyBtn">＋ 別の塊として積む</button>
+            <button class="ghost-btn" id="snapBtn" aria-pressed="false" hidden>3マス単位に揃える：オフ</button>
+            <button class="ghost-btn" id="addBodyBtn" hidden>＋ 別の塊として積む</button>
           </div>
         </div>
 
@@ -1241,6 +1253,7 @@
             <div class="ana-meta"><span id="anaPct">0%</span><span id="anaEta"></span></div>
           </div>
           <p class="create-hint ana-note" id="anaNote"></p>
+          <details class="note-more ana-basis" id="anaBasis" hidden><summary>解析の根拠と指標</summary><div id="anaBasisBody"></div></details>
         </div>
         <p class="create-hint" id="verdictText">—</p>
 

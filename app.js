@@ -1,0 +1,2105 @@
+(function () {
+  'use strict';
+  const D = window.FH_DATA, FH = window.FH;
+  let LANG = 'ja';
+  try { const q = new URLSearchParams(location.search).get('lang'); LANG = q === 'en' || q === 'ja' ? q : (localStorage.getItem('fithouse.lang') || ((navigator.language || '').startsWith('ja') ? 'ja' : 'en')); } catch (e) { /* default ja */ }
+  const T = (ja, en) => LANG === 'en' ? en : ja;
+  D.dynPrecomputed = D.dynPrecomputed || ['760_120'];
+  const $ = id => document.getElementById(id);
+  window.FH_ANALYSIS = window.FH_ANALYSIS || {};
+
+  // ------------------------------------------------------------------ DOM
+  const canvas = $('viewport3d'), stageWrap = $('stageWrap');
+  const modeGalleryBtn = $('modeGalleryBtn'), modeCreateBtn = $('modeCreateBtn');
+  const galleryList = $('galleryList'), createPanelBody = $('createPanelBody');
+  const leftPanelTitle = $('leftPanelTitle'), leftPanelBadge = $('leftPanelBadge');
+  const stageFormName = $('stageFormName'), stageNameInput = $('stageNameInput'), stageFormDim = $('stageFormDim'), stageHint = $('stageHint'), stageActions = $('stageActions');
+  const panelBtn = $('panelBtn'), panelBtnText = $('panelBtnText'), panelPop = $('panelPop'), panelLen = $('panelLen'), panelThk = $('panelThk');
+  const panelShortVal = $('panelShortVal'), panelGridVal = $('panelGridVal'), panelPopBadge = $('panelPopBadge'), panelNote = $('panelNote');
+  const fixToggleBtn = $('fixToggleBtn'), sectionToggleBtn = $('sectionToggleBtn'), weakToggleBtn = $('weakToggleBtn'), resetViewBtn = $('resetViewBtn');
+  const buildOrderSlider = $('buildOrderSlider'), buildCountText = $('buildCountText'), playBuildBtn = $('playBuildBtn'), playIcon = $('playIcon');
+  const verdictBadge = $('verdictBadge'), gaugeArc = $('gaugeArc'), gaugeDot = $('gaugeDot'), lambdaVal = $('lambdaVal'), verdictText = $('verdictText'), gaugeSub = $('gaugeSub');
+  const partCountVal = $('partCountVal'), dimVal = $('dimVal'), modeVal = $('modeVal'), asmVal = $('asmVal'), massVal = $('massVal'), staticShindo = $('staticShindo');
+  const dirSlider = $('dirSlider'), dirVal = $('dirVal');
+  const recChips = $('recChips'), shindoChips = $('shindoChips'), shindoInfo = $('shindoInfo'), gradeTable = $('gradeTable'), hangVal = $('hangVal');
+  const quakePlayer = $('quakePlayer'), qpPlay = $('qpPlay'), qpIcon = $('qpIcon'), qpSlider = $('qpSlider'), qpTime = $('qpTime'), qpChart = $('qpChart'), qpStatus = $('qpStatus');
+  const qSettle = $('qSettle'), panelVal = $('panelVal');
+  const qJoint = $('qJoint'), qRes = $('qRes'), qSlide = $('qSlide'), qUplift = $('qUplift'), qPress = $('qPress');
+  const frictionSlider = $('frictionSlider'), frictionVal = $('frictionVal'), shakeBtn = $('shakeBtn'), shakeBtnText = $('shakeBtnText');
+  const tileBtn = $('tileBtn'), tileBtnText = $('tileBtnText'), createStatus = $('createStatus');
+  const groundSlider = $('groundSlider'), groundVal = $('groundVal'), groundGroup = $('groundGroup'), freeVal = $('freeVal'), fixedVal = $('fixedVal');
+  const formNameInput = $('formNameInput'), saveFormBtn = $('saveFormBtn'), addBodyBtn = $('addBodyBtn');
+  const importFormBtn = $('importFormBtn'), importFileInput = $('importFileInput');
+  const clearVal = $('clearVal'), screwVal = $('screwVal');
+  const staticBox = document.querySelector('.static-box');
+  const formHelpBtn = $('formHelpBtn'), helpPop = $('helpPop'), helpBody = $('helpBody'), barDir = $('barDir');
+
+  // ------------------------------------------------------------------ state
+  const state = {
+    mode: 'gallery', sel: null,
+    direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, mag: 1,
+    sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: true, buildStep: 0, playingBuild: false,
+    shaking: false, shakeTime: 0, collapsed: false, brush: '3', snap3: false,
+    panel: { a: 760, t: 120 },
+  };
+  const MUS = D.mus, DIRS = D.dirs;
+  let metric = FH.Metric(state.panel.a, state.panel.t);
+  const panelKey = () => state.panel.a + '_' + state.panel.t;
+  let current = null;   // {title, form, parts, order, complete, removable, dimsMM, nBodies, provider}
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtM = mm => (mm / 1000).toFixed(1);
+  const fmtD = x => String(Math.round(x * 10) / 10);
+  function b64ToInt8(s) { const bin = atob(s); const a = new Int8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = (bin.charCodeAt(i) << 24) >> 24; return a; }
+  function interpDir(table, deg) {
+    const d = ((deg % 360) + 360) % 360, i0 = Math.floor(d / 45) * 45, i1 = (i0 + 45) % 360, t = (d - i0) / 45;
+    const a = table[i0], b = table[i1];
+    if (a == null || b == null || isNaN(a) || isNaN(b)) return null;
+    return a * (1 - t) + b * t;
+  }
+  const nearestDir = deg => (Math.round((((deg % 360) + 360) % 360) / 45) * 45) % 360;
+  function normMech(rows) {            // rows: [vx,vy,vz,wx,wy,wz] (m, rad) -> max part motion = 1
+    if (!rows) return null;
+    let mx = 0; rows.forEach(r => { mx = Math.max(mx, Math.hypot(r[0], r[1], r[2]) + Math.hypot(r[3], r[4], r[5])); });
+    return mx ? rows.map(r => r.map(x => x / mx)) : rows;
+  }
+
+  // ------------------------------------------------------------------ analysis providers
+  const loadedAnalysis = {};
+  function loadAnalysis(key) {
+    if (!D.precomputed.includes(key)) return Promise.resolve(null);
+    if (window.FH_ANALYSIS[key]) return Promise.resolve(window.FH_ANALYSIS[key]);
+    if (!loadedAnalysis[key]) loadedAnalysis[key] = new Promise(res => {
+      const s = document.createElement('script'); s.src = 'analysis_' + key + '.js';
+      s.onload = () => res(window.FH_ANALYSIS[key] || null); s.onerror = () => res(null);
+      document.head.appendChild(s);
+    });
+    return loadedAnalysis[key];
+  }
+  // ground condition keys: 'free' (= ground friction 0.6), 'g0.4', 'g0.8', 'fixed' (no sliding on the ground)
+  const gkFor = (fixed, g) => fixed ? 'fixed' : Math.abs(g - 0.6) < 1e-6 ? 'free' : 'g' + g.toFixed(1);
+  const gVal = gk => gk === 'fixed' ? 3.0 : gk === 'free' ? 0.6 : parseFloat(gk.slice(1));
+  const curGK = () => gkFor(state.fixed, state.ground);
+  function tableLambda(T, mu, gk, deg) {
+    const G = T[gk]; if (!G) return undefined;
+    let i = 0; while (i < MUS.length - 2 && mu > MUS[i + 1]) i++;
+    const t = Math.max(0, Math.min(1, (mu - MUS[i]) / (MUS[i + 1] - MUS[i])));
+    const a = interpDir(G[MUS[i]].lam, deg), b = interpDir(G[MUS[i + 1]].lam, deg);
+    return a == null || b == null ? null : a * (1 - t) + b * t;
+  }
+  function tableMech(T, mu, gk, deg) {
+    const G = T[gk]; if (!G) return undefined;
+    const mi = MUS.reduce((best, m) => Math.abs(m - mu) < Math.abs(best - mu) ? m : best, MUS[0]);
+    const s = G[mi].mech[nearestDir(deg)];
+    if (!s) return null;
+    const q = b64ToInt8(s), out = [];
+    for (let i = 0; i < q.length / 6; i++) out.push([0, 1, 2, 3, 4, 5].map(k => q[6 * i + k] / 127));
+    return normMech(out);
+  }
+  // precomputed table where available, otherwise computed in the browser
+  function makeProvider(live, T) {
+    return {
+      lambda(mu, gk, deg) { const v = T ? tableLambda(T, mu, gk, deg) : undefined; return v === undefined ? live.lambda(mu, gk, deg) : v; },
+      mech(mu, gk, deg) { const v = T ? tableMech(T, mu, gk, deg) : undefined; return v === undefined ? live.mech(mu, gk, deg) : v; },
+      ensure() { live.ensure([curGK(), 'fixed'].filter(gk => !(T && T[gk]))); },
+      busy: () => live.busy(), progress: gk => (T && T[gk]) ? 8 : live.progress(gk),
+    };
+  }
+  const pendingProvider = { lambda: () => null, mech: () => null, ensure() {}, busy: () => true, progress: () => 0 };
+
+  // workers: one for tiling, one for analysis (analysis jobs are cancelled by terminating the worker)
+  function makeWorkerPool() {
+    let w = null, seq = 0; const pending = new Map();
+    const get = () => {
+      if (!w) {
+        w = new Worker('engine.js');
+        w.onmessage = ev => {
+          const m = ev.data, p = pending.get(m.id); if (!p) return;
+          if (m.type === 'progress') { p.onProgress && p.onProgress(m); return; }
+          pending.delete(m.id);
+          if (m.type === 'error') p.reject(new Error(m.error)); else p.resolve(m.result);
+        };
+        w.onerror = e => { for (const p of pending.values()) p.reject(new Error(e.message || 'worker error')); pending.clear(); w = null; };
+      }
+      return w;
+    };
+    return {
+      call(msg, onProgress) {
+        return new Promise((resolve, reject) => {
+          const id = ++seq; pending.set(id, { resolve, reject, onProgress });
+          try { get().postMessage(Object.assign({ id }, msg)); } catch (e) { pending.delete(id); reject(e); }
+        });
+      },
+      cancel() { if (w) { w.terminate(); w = null; } for (const p of pending.values()) p.reject(new Error('cancelled')); pending.clear(); },
+    };
+  }
+  const tilePool = makeWorkerPool(), anaPool = makeWorkerPool();
+
+  const liveCache = new Map();   // sig -> {muFixedKey -> {dir: {lam, mech}}}
+  let liveJob = null;            // {sig, key}
+  let engineErr = null;
+  function liveProvider(sig, parts) {
+    const slot = () => { if (!liveCache.has(sig)) liveCache.set(sig, {}); return liveCache.get(sig); };
+    const key = (mu, gk) => mu.toFixed(2) + '|' + gk + '|' + panelKey();
+    const failed = new Set();
+    const P = {
+      lambda(mu, gk, deg) {
+        const c = slot()[key(mu, gk)]; if (!c) return null;
+        const t = {}; DIRS.forEach(d => { if (c[d]) t[d] = c[d].lam; });
+        const v = interpDir(t, deg); if (v != null) return v;
+        const nd = nearestDir(deg); return c[nd] ? c[nd].lam : null;
+      },
+      mech(mu, gk, deg) { const c = slot()[key(mu, gk)]; const r = c && c[nearestDir(deg)]; return r ? normMech(r.mech) : null; },
+      busy: () => !!(liveJob && liveJob.sig === sig),
+      progress: gk => { const c = slot()[key(state.friction, gk)]; return c ? Object.keys(c).length : 0; },
+      ensure(gks) {
+        // first unfinished condition in priority order (current ground, then fixed)
+        let gk = null, c = null, k = null, missing = [];
+        for (const g of gks) {
+          k = key(state.friction, g); c = slot()[k] || (slot()[k] = {});
+          if (failed.has(k)) continue;
+          missing = DIRS.filter(d => !c[d]); if (missing.length) { gk = g; break; }
+        }
+        if (!gk) return;
+        if (liveJob && liveJob.sig === sig && liveJob.key === k) return;
+        if (liveJob) anaPool.cancel();
+        const nd = nearestDir(state.direction);
+        missing.sort((x, y) => (Math.min(Math.abs(x - nd), 360 - Math.abs(x - nd))) - (Math.min(Math.abs(y - nd), 360 - Math.abs(y - nd))));
+        liveJob = { sig, key: k }; engineErr = null;
+        const cc = c, kk = k;
+        anaPool.call({ type: 'analyze', parts, mu: state.friction, muGround: gVal(gk), dirs: missing, panel: [state.panel.a, state.panel.t] },
+          m => { cc[m.dir] = m.res; updateUI(); })
+          .then(res => { Object.assign(cc, res); })
+          .catch(err => { if (err.message !== 'cancelled') { failed.add(kk); engineErr = engineError(err); } })
+          .finally(() => { if (liveJob && liveJob.sig === sig && liveJob.key === kk) liveJob = null; updateUI(); });
+      },
+    };
+    return P;
+  }
+  function engineError(err) {
+    const m = String(err && err.message || err);
+    if (/wasm|WebAssembly|importScripts|Worker|NetworkError|Failed to fetch|Content Security/i.test(m))
+      return T('この表示環境では計算エンジン（WebAssembly）を読み込めませんでした。フォルダ版（起動.command）で開くと計算できます。', 'The calculation engine (WebAssembly) could not be loaded in this viewer. Open the folder version (起動.command) to run calculations.');
+    return m;
+  }
+  const partsSig = parts => { let h = 0; const s = JSON.stringify(parts); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return parts.length + ':' + h; };
+
+  // ------------------------------------------------------------------ three.js scene
+  let scene, camera, renderer, assemblyGroup, gridHelper, raycaster, planeGround, dirLight;
+  let orbit = { theta: 0.72, phi: 1.05, radius: 5.8, targetY: 1.0 }, orbitHome = Object.assign({}, orbit), radiusRange = [2.6, 10.5];
+  const clipPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+  const WOOD = new THREE.Color(0xd8b98f), WEAK = new THREE.Color(0xeb4721), EDGE = new THREE.Color(0x5a4430), EDGE_W = new THREE.Color(0x99240b);
+  const BODY_TONES = [1.0, 0.9, 0.96, 0.86];
+
+  const partShape = new THREE.Shape(FH.PROFILE.map(([x, y]) => new THREE.Vector2(x, y)));
+  const extr = new THREE.ExtrudeGeometry(partShape, { depth: 100, bevelEnabled: false });
+  const PART_POS = (extr.index ? extr.toNonIndexed() : extr).getAttribute('position').array;
+  const PART_EDGE = new THREE.EdgesGeometry(extr, 20).getAttribute('position').array;
+  const NV = PART_POS.length / 3, NE = PART_EDGE.length / 3;
+  // canonical vertex -> integer cell boundary (U,V,W multiples of 100 mm)
+  const PART_IDX = Int16Array.from(PART_POS, x => Math.round(x / 100));
+  const EDGE_IDX = Int16Array.from(PART_EDGE, x => Math.round(x / 100));
+
+  function cellsExtent(parts) {
+    const loMM = [1e12, 1e12, 1e12], hiMM = [-1e12, -1e12, -1e12];
+    for (const p of parts) {
+      const o = FH.partOff(p);
+      for (const c of FH.partCells(p)) for (let k = 0; k < 3; k++) {
+        const a = FH.realX(metric, c[k], o[k]), b = FH.realX(metric, c[k] + 1, o[k]);
+        if (a < loMM[k]) loMM[k] = a; if (b > hiMM[k]) hiMM[k] = b;
+      }
+    }
+    return { loMM, hiMM, size: [0, 1, 2].map(k => hiMM[k] - loMM[k]) };
+  }
+  // display map: mm (z-up) -> metres (y-up), centred on `off` (mm)
+  const makeMap = off => (x, y, z) => [(x - off[0]) / 1000, (z - off[2]) / 1000, -(y - off[1]) / 1000];
+
+  function buildAssemblyMeshes(parts, order, map) {
+    const N = order.length;
+    const pos = new Float32Array(N * NV * 3), col = new Float32Array(N * NV * 3);
+    const epos = new Float32Array(N * NE * 3), ecol = new Float32Array(N * NE * 3);
+    order.forEach((pi, n) => {
+      const p = parts[pi], u = p.slice(0, 3), v = p.slice(3, 6), w = FH.cross(u, v), off = FH.partOff(p);
+      const X0 = c => FH.realX(metric, c, off[0]), X1 = c => FH.realX(metric, c, off[1]), X2 = c => FH.realX(metric, c, off[2]);
+      const o = [0, 1, 2].map(k => p[6 + k] + (u[k] < 0 ? 1 : 0) + (v[k] < 0 ? 1 : 0) + (w[k] < 0 ? 1 : 0));
+      const put = (src, dst, cnt, base) => {
+        for (let k = 0; k < cnt; k++) {
+          const U = src[3 * k], V = src[3 * k + 1], W = src[3 * k + 2];
+          const q = map(X0(o[0] + U * u[0] + V * v[0] + W * w[0]), X1(o[1] + U * u[1] + V * v[1] + W * w[1]), X2(o[2] + U * u[2] + V * v[2] + W * w[2]));
+          dst.set(q, 3 * (base + k));
+        }
+      };
+      put(PART_IDX, pos, NV, n * NV); put(EDGE_IDX, epos, NE, n * NE);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    const eg = new THREE.BufferGeometry();
+    eg.setAttribute('position', new THREE.BufferAttribute(epos, 3)); eg.setAttribute('color', new THREE.BufferAttribute(ecol, 3));
+    // section attributes: local thickness normal, mid-plane origin, and tone index (updated per frame during shaking)
+    const cutNormal = new Float32Array(N * NV * 3), cutOrigin = new Float32Array(N * NV * 3), cTone = new Float32Array(N * NV);
+    const restCutN = new Float32Array(N * 3), restCutO = new Float32Array(N * 3);
+    order.forEach((pi, n) => {
+      const p = parts[pi], w = FH.cross(p.slice(0, 3), p.slice(3, 6)), wk = w[0] ? 0 : w[1] ? 1 : 2, off = FH.partOff(p), cw = p[6 + wk];
+      const mid = (FH.realX(metric, cw, off[wk]) + FH.realX(metric, cw + 1, off[wk])) / 2, q = [0, 0, 0]; q[wk] = mid;
+      const dq = map(q[0], q[1], q[2]), dAx = wk === 0 ? 0 : wk === 2 ? 1 : 2;
+      const nx = dAx === 0 ? 1 : 0, ny = dAx === 1 ? 1 : 0, nz = dAx === 2 ? 1 : 0;
+      restCutN.set([nx, ny, nz], 3 * n); restCutO.set(dq, 3 * n);
+      for (let k = 0; k < NV; k++) {
+        const o3 = 3 * (n * NV + k);
+        cutNormal[o3] = nx; cutNormal[o3 + 1] = ny; cutNormal[o3 + 2] = nz;
+        cutOrigin[o3] = dq[0]; cutOrigin[o3 + 1] = dq[1]; cutOrigin[o3 + 2] = dq[2];
+      }
+      cTone.fill(pi, n * NV, (n + 1) * NV);
+    });
+    g.setAttribute('cutNormal', new THREE.BufferAttribute(cutNormal, 3)); g.setAttribute('cutOrigin', new THREE.BufferAttribute(cutOrigin, 3)); g.setAttribute('cutTone', new THREE.BufferAttribute(cTone, 1));
+    return { g, eg, basePos: pos.slice(), baseEPos: epos.slice(), baseCutNormal: cutNormal.slice(), baseCutOrigin: cutOrigin.slice(), restCutN, restCutO };
+  }
+
+  let A = null, blockGroup = null, ghostMesh = null, stepArrow = null;
+
+  // Section fill. The inside (back) faces of a cut panel are seen exactly where the cut plane passes through the
+  // panel, so they are coloured by the point where the view ray meets the plane: OSB skins as brown bands, the EPS
+  // core light with hatching whose direction alternates from panel to panel, overlapping corner cubes in magenta.
+  const SEC = { plane: new THREE.Vector4(-1, 0, 0, 0), group: new THREE.Vector3(), t: 0.12, tO: 0.012,
+    ovLo: Array.from({ length: 16 }, () => new THREE.Vector3()), ovHi: Array.from({ length: 16 }, () => new THREE.Vector3()), ovN: 0 };
+  function makeSectionMaterial() {
+    const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, clippingPlanes: [] });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uPlane = { get value() { return SEC.plane.set(clipPlane.normal.x, clipPlane.normal.y, clipPlane.normal.z, clipPlane.constant); } }; sh.uniforms.uGroup = { get value() { return assemblyGroup.position; } }; sh.uniforms.uCam = { get value() { return camera.position; } };   // three does not upload cameraPosition for basic materials
+      sh.uniforms.uT = { get value() { return SEC.t; } }; sh.uniforms.uTo = { get value() { return SEC.tO; } };
+      sh.uniforms.uOvLo = { value: SEC.ovLo }; sh.uniforms.uOvHi = { value: SEC.ovHi }; sh.uniforms.uOvN = { get value() { return (Q.t && Q.t.length) ? 0 : SEC.ovN; } };
+      sh.vertexShader = 'attribute vec3 cutNormal; attribute vec3 cutOrigin; attribute float cutTone;\nvarying vec3 vCutN; varying vec3 vCutO; varying float vTone; varying vec3 vWorldP;\n' +
+        sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vCutN = cutNormal; vCutO = cutOrigin; vTone = cutTone; vWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = 'uniform vec4 uPlane; uniform vec3 uGroup; uniform vec3 uCam; uniform float uT; uniform float uTo; uniform vec3 uOvLo[16]; uniform vec3 uOvHi[16]; uniform int uOvN;\nvarying vec3 vCutN; varying vec3 vCutO; varying float vTone; varying vec3 vWorldP;\n' +
+        sh.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
+  vec3 dir = normalize(vWorldP - uCam);
+  float den = dot(uPlane.xyz, dir);
+  vec3 P = vWorldP;
+  if (abs(den) > 1e-5) P = uCam + dir * (-(dot(uPlane.xyz, uCam) + uPlane.w) / den);
+  vec3 L = P - uGroup;
+  float d = abs(dot(L - vCutO, normalize(vCutN))), half_ = 0.5 * uT;
+  vec2 fc = gl_FragCoord.xy;
+  float par = mod(vTone, 2.0);
+  float hatch = step(0.82, fract(((par < 0.5) ? (fc.x + fc.y) : (fc.x - fc.y)) / 9.0));
+  vec3 col;
+  if (d > half_ - uTo) col = vec3(0.79, 0.56, 0.31) * (0.94 + 0.06 * fract(vTone * 0.37));      // OSB skin
+  else col = mix(vec3(0.975, 0.965, 0.94), vec3(0.80, 0.77, 0.71), hatch);                        // EPS core
+  if (half_ - d < 0.0035) col = vec3(0.36, 0.27, 0.18);                                           // outline of the panel faces
+  for (int i = 0; i < 16; i++) {
+    if (i >= uOvN) break;
+    if (all(greaterThanEqual(L, uOvLo[i])) && all(lessThanEqual(L, uOvHi[i]))) {
+      col = vec3(1.0, 0.31, 0.85);
+    }
+  }
+  vec4 diffuseColor = vec4(col, opacity);`);
+    };
+    return m;
+  }
+  function initThree() {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.localClippingEnabled = true;
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(36, 1, 0.1, 400);
+    scene.add(new THREE.HemisphereLight(0xfff9f2, 0xe4ddd6, 0.90));
+    dirLight = new THREE.DirectionalLight(0xfff5e8, 0.85);
+    dirLight.position.set(5, 9, 6); dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048; dirLight.shadow.mapSize.height = 2048; dirLight.shadow.bias = -0.001;
+    scene.add(dirLight); scene.add(dirLight.target);
+    const fillLight = new THREE.DirectionalLight(0xe8e4f5, 0.35); fillLight.position.set(-5, 4, -4); scene.add(fillLight);
+    const underLight = new THREE.DirectionalLight(0xf5efe6, 0.35); underLight.position.set(1, -8, 2); scene.add(underLight);
+    planeGround = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.14 }));
+    planeGround.rotation.x = -Math.PI / 2; planeGround.receiveShadow = true; scene.add(planeGround);
+    assemblyGroup = new THREE.Group(); scene.add(assemblyGroup);
+    raycaster = new THREE.Raycaster();
+    resizeViewport(); animate();
+  }
+  function setGrid(extentM) {
+    if (gridHelper) {
+      scene.remove(gridHelper);
+      if (gridHelper.geometry) gridHelper.geometry.dispose();
+      const mats = Array.isArray(gridHelper.material) ? gridHelper.material : [gridHelper.material];
+      mats.forEach(m => m && m.dispose());
+    }
+    const step = state.panel.a / 1000, n = Math.max(10, Math.ceil(extentM / step) + 6);
+    gridHelper = new THREE.GridHelper(n * step, n, 0xbab4c4, 0xd8d3e0); gridHelper.position.y = 0.002; scene.add(gridHelper);
+  }
+  function frame(dimsM) {
+    const L = Math.max(dimsM[0], dimsM[1], dimsM[2], 1.9);
+    orbit = { theta: 0.72, phi: 1.05, radius: L * 2.7 + 2, targetY: Math.max(0.9, dimsM[1] * 0.4) };
+    orbitHome = Object.assign({}, orbit); radiusRange = [L * 0.6, L * 6 + 8];
+    const s = L * 0.9 + 1;
+    Object.assign(dirLight.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 0.5, far: L * 6 + 20 });
+    dirLight.position.set(L * 0.9 + 3, L * 1.6 + 5, L * 1.1 + 3); dirLight.shadow.camera.updateProjectionMatrix();
+    setGrid(L * 1.4);
+  }
+  function clearAssembly() {
+    SEC.ovN = 0; const sb = document.getElementById('buildStepInfo'); if (sb) sb.hidden = true;
+    if (stepArrow) stepArrow.visible = false;
+    if (A) {
+      if (A.ovl) {
+        const geos = new Set(), mats = new Set();
+        A.ovl.traverse(o => { if (o.geometry) geos.add(o.geometry); if (o.material) mats.add(o.material); });
+        geos.forEach(g => g.dispose()); mats.forEach(m => m.dispose());
+        assemblyGroup.remove(A.ovl);
+      }
+      assemblyGroup.remove(A.mesh); assemblyGroup.remove(A.cut); assemblyGroup.remove(A.edges);
+      A.mesh.material.dispose(); A.edges.material.dispose(); A.cut.material.dispose();
+      A.g.dispose(); A.eg.dispose(); A = null;
+    }
+  }
+
+  const orderCache = new Map();
+  // assembly sequence: the fixed site rule (order.js), the same for every form
+  function constructionOrderCached(parts) {
+    const k = partsSig(parts) + '|' + panelKey();
+    if (!orderCache.has(k)) {
+      let r;
+      try { r = window.FHO ? FHO.constructionOrder(parts, metric) : null; } catch (e) { r = null; }
+      if (!r) { const o = FH.assemblyOrder(parts); r = { order: o.order, info: o.order.map(() => null), complete: o.complete, removable: o.removable, core: 0 }; }
+      orderCache.set(k, r);
+    }
+    return orderCache.get(k);
+  }
+  function stepInfoText() {
+    if (!A || !A.orderInfo || !current || !current.parts) return null;
+    const n = current.parts.length, k = state.buildStep;
+    if (k <= 0 || k >= n) return null;
+    const inf = A.orderInfo[k - 1]; if (!inf) return null;
+    const parts = [];
+    if (inf.core) parts.push(T('互いにかみ合う部分：1枚ずつまっすぐには入らないため、まとめて同時に組む（壁を少し浮かせて床を差し込むなど）', 'Interlocked group: these panels cannot go in one at a time by straight moves, so they are put together at the same time (e.g. holding the walls slightly raised while the floor slides in)'));
+    else if (inf.blocked) parts.push(T('まっすぐには差し込めない：隣のパネルを少し浮かせる・ずらすなどの工夫が必要', 'Cannot go in by one straight move: lift or shift a neighbouring panel slightly to fit it'));
+    else parts.push(inf.dir === 5 ? T('上から下ろす', 'Lower from above') : inf.dir === 4 ? T('下から押し上げる', 'Push up from below') : T('横から差し込む', 'Slide in sideways'));
+    if (inf.role != null && !inf.core) {
+      const st = inf.storey || 1;
+      const lab = inf.role === 0 ? T(`${st}層目の床`, `tier ${st} floor`) : inf.role === 1 ? (inf.corner ? T(`${st}層目の壁（角）`, `tier ${st} corner wall`) : T(`${st}層目の壁`, `tier ${st} wall`))
+        : inf.role === 2 ? T(`${st}層目の天井`, `tier ${st} ceiling`) : T(`${st}層目の床（${st - 1}層目の天井）`, `tier ${st} floor (ceiling of tier ${st - 1})`);
+      parts.unshift(lab + ' · ');
+      if (inf.mesh != null && k > 1) parts.push(T(` · 噛み合う面 ${inf.mesh}`, ` · ${inf.mesh} faces interlocked`));
+    }
+    const warn = [];
+    if (inf.floorBelow) warn.push(T('床を先に置く原則の例外：ほぞのかみ合いのため、壁を入れたあとに下から押し上げる', 'exception to floor-first: the joints only let this floor go in after its walls, pushed up from below'));
+
+    if (!inf.core && !inf.supported) warn.push(inf.hang ? T('仮の支えが必要（完成後も下から支えがないため、木栓などで固定）', 'needs shoring – and pinning (e.g. dowels), as nothing supports it from below even when finished') : T('仮の支えが必要（下のパネルが入るまで）', 'needs temporary shoring until the panel below is in'));
+    if (!inf.core && !inf.braced) warn.push(T('倒れ止めの控えが必要', 'needs temporary bracing'));
+    return { main: `${k}/${n} · ` + parts.join(''), warn: warn.join(' · ') };
+  }
+  function showParts(parts, opts) {
+    clearAssembly();
+    const ext = cellsExtent(parts);
+    const off = opts.keepOrigin ? [0, 0, 0] : [(ext.loMM[0] + ext.hiMM[0]) / 2, (ext.loMM[1] + ext.hiMM[1]) / 2, ext.loMM[2]];
+    const map = makeMap(off);
+    const asm = constructionOrderCached(parts);
+    const built = buildAssemblyMeshes(parts, asm.order, map);
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.02, side: THREE.FrontSide, clippingPlanes: [], clipShadows: true });
+    const emat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, clippingPlanes: [] });   // panel joints drawn clearly
+    const cutMat = makeSectionMaterial();   // seen only where the cut opens a panel
+    SEC.t = metric.t / 1000; SEC.tO = (window.FHD && FHD.MAT ? FHD.MAT.tO : 0.012);
+    const mesh = new THREE.Mesh(built.g, mat); mesh.castShadow = true; mesh.receiveShadow = true;
+    const edges = new THREE.LineSegments(built.eg, emat);
+    const cut = new THREE.Mesh(built.g, cutMat); cut.visible = false;
+    assemblyGroup.add(mesh); assemblyGroup.add(cut); assemblyGroup.add(edges);
+    const comsD = asm.order.map(pi => {
+      const cs = FH.partCells(parts[pi]), off = FH.partOff(parts[pi]); const s = [0, 0, 0];
+      cs.forEach(c => { for (let k = 0; k < 3; k++) s[k] += (FH.realX(metric, c[k], off[k]) + FH.realX(metric, c[k] + 1, off[k])) / 2; });
+      return map(s[0] / cs.length, s[1] / cs.length, s[2] / cs.length);
+    });
+    A = Object.assign(built, { mesh, edges, cut, extMM: ext, map, order: asm.order, orderInfo: asm.info, parts, comsD, bodies: parts.map(p => p[9] || 0) });
+    // cells claimed by two panels of the same shell (layouts that cannot close exactly): glowing boxes on top
+    const own = new Map(), ovl = [];
+    parts.forEach((p, pi) => { const b = p[9] || 0; for (const c of FH.partCells(p)) { const k = b + '|' + c.join(','); const q = own.get(k); if (q === undefined) own.set(k, pi); else if (q !== pi && q !== -1) { ovl.push({ c, off: FH.partOff(p) }); own.set(k, -1); } } });
+    A.overlapCells = ovl;
+    SEC.ovN = Math.min(16, ovl.length);
+    ovl.slice(0, 16).forEach(({ c, off }, i) => {
+      const lo = [0, 1, 2].map(k => FH.realX(metric, c[k], off[k])), hi = [0, 1, 2].map(k => FH.realX(metric, c[k] + 1, off[k]));
+      const a = map(lo[0], lo[1], lo[2]), b = map(hi[0], hi[1], hi[2]);
+      SEC.ovLo[i].set(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2])); SEC.ovHi[i].set(Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2]));
+    });
+    if (ovl.length) {
+      const grp = new THREE.Group(), pad = 2;   // a hair larger than the cell so it shows over the panel faces
+      const fill = new THREE.MeshBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.9, clippingPlanes: [] });
+      const line = new THREE.LineBasicMaterial({ color: 0xff2bc4, clippingPlanes: [] });
+      // seen through the panels in front of it: a faint pink ghost with its outline (no section needed to find it)
+      const ghost = new THREE.MeshBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.28, depthTest: false, depthWrite: false, clippingPlanes: [] });
+      const ghostLine = new THREE.LineBasicMaterial({ color: 0xff2bc4, transparent: true, opacity: 0.85, depthTest: false, clippingPlanes: [] });
+      for (const { c, off } of ovl) {
+        const lo = [0, 1, 2].map(k => FH.realX(metric, c[k], off[k]) - pad), hi = [0, 1, 2].map(k => FH.realX(metric, c[k] + 1, off[k]) + pad);
+        const ctr = map((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2), box = new THREE.BoxGeometry((hi[0] - lo[0]) / 1000, (hi[2] - lo[2]) / 1000, (hi[1] - lo[1]) / 1000);
+        const m = new THREE.Mesh(box, fill); m.position.set(...ctr); grp.add(m);
+        const e = new THREE.LineSegments(new THREE.EdgesGeometry(box), line); e.position.set(...ctr); grp.add(e);
+        const gm = new THREE.Mesh(box, ghost); gm.position.set(...ctr); gm.renderOrder = 20; grp.add(gm);
+        const ge = new THREE.LineSegments(new THREE.EdgesGeometry(box), ghostLine); ge.position.set(...ctr); ge.renderOrder = 21; grp.add(ge);
+      }
+      assemblyGroup.add(grp); A.ovl = grp; A.ovlFill = fill;
+    }
+    Object.assign(current, { parts, order: asm.order, complete: asm.complete, removable: asm.removable, core: asm.core, asm, dimsMM: ext.size, nBodies: new Set(parts.map(p => p[9] || 0)).size });
+    if (!opts.keepCamera) frame([ext.size[0] / 1000, ext.size[2] / 1000, ext.size[1] / 1000]);
+    state.buildStep = parts.length;
+  }
+
+  function weakSet() {
+    const mech = currentMech(); if (!mech || !state.showWeak) return null;
+    const cl = classify(mech, currentLambda()); if (!cl || cl.global) return null;
+    const mag = mech.map(r => Math.hypot(r[0], r[1], r[2]) + Math.hypot(r[3], r[4], r[5]));
+    const mx = Math.max(...mag, 1e-9); return mag.map(x => x / mx);
+  }
+  const DIR_VEC = [[1, 0, 0], [-1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0], [0, -1, 0]];
+  function updateStepArrow() {
+    if (!A || !A.orderInfo || !(state.buildStep > 0 && state.buildStep < A.order.length) || (Q.t && Q.t.length)) {
+      if (stepArrow) stepArrow.visible = false;
+      return;
+    }
+    const n = state.buildStep - 1, inf = A.orderInfo[n];
+    if (!inf || inf.dir < 0 || !DIR_VEC[inf.dir]) { if (stepArrow) stepArrow.visible = false; return; }
+    if (!stepArrow) {
+      stepArrow = new THREE.ArrowHelper(new THREE.Vector3(0, -1, 0), new THREE.Vector3(), 0.6, 0x2563eb, 0.16, 0.11);
+      stepArrow.renderOrder = 25;
+      assemblyGroup.add(stepArrow);
+    }
+    const dv = DIR_VEC[inf.dir], c = A.comsD[n], len = Math.max(0.45, state.panel.a / 1000 * 0.85), offset = 0.12;
+    const dir = new THREE.Vector3(dv[0], dv[1], dv[2]).normalize();
+    stepArrow.position.set(c[0] - dir.x * (len + offset), c[1] - dir.y * (len + offset), c[2] - dir.z * (len + offset));
+    stepArrow.setDirection(dir);
+    stepArrow.setLength(len, Math.min(0.18, len * 0.35), 0.10);
+    stepArrow.visible = true;
+  }
+  // colours: earthquake result (relative displacement at the joints) when there is one, else the static mechanism
+  function paint() {
+    if (!A) { if (stepArrow) stepArrow.visible = false; return; }
+    const col = A.g.getAttribute('color').array, ecol = A.eg.getAttribute('color').array;
+    const rel = state.showWeak ? quakeRel() : null, w = rel || !staticBox.open ? null : weakSet();
+    const tmp = new THREE.Color(), tmpE = new THREE.Color();
+    A.order.forEach((pi, n) => {
+      tmp.copy(WOOD).multiplyScalar(BODY_TONES[A.bodies[pi] % BODY_TONES.length]); tmpE.copy(EDGE);
+      if (rel) { if (rel[pi] > 0.5) { relColor(rel[pi], tmp); if (rel[pi] > 10) tmpE.copy(EDGE_W); } }
+      else if (w && w[pi] > 0.35) { const t = Math.min(1, (w[pi] - 0.35) / 0.4); tmp.lerp(WEAK, (0.35 + 0.65 * t) * 0.6); tmpE.lerp(EDGE_W, t * 0.6); }
+      for (let k = 0; k < NV; k++) { const o = 3 * (n * NV + k); col[o] = tmp.r; col[o + 1] = tmp.g; col[o + 2] = tmp.b; }
+      for (let k = 0; k < NE; k++) { const o = 3 * (n * NE + k); ecol[o] = tmpE.r; ecol[o + 1] = tmpE.g; ecol[o + 2] = tmpE.b; }
+    });
+    const nAll = A.order.length;
+    if (state.buildStep > 0 && state.buildStep < nAll) {       // the panel just placed
+      const n = state.buildStep - 1, hc = new THREE.Color(0x4f86e8);
+      for (let k = 0; k < NV; k++) { const o = 3 * (n * NV + k); col[o] = hc.r; col[o + 1] = hc.g; col[o + 2] = hc.b; }
+    }
+    A.g.getAttribute('color').needsUpdate = true; A.eg.getAttribute('color').needsUpdate = true;
+    A.g.setDrawRange(0, state.buildStep * NV); A.eg.setDrawRange(0, state.buildStep * NE);
+    updateStepArrow();
+    const si = stepInfoText(), box = $('buildStepInfo');
+    if (si) { box.hidden = false; box.innerHTML = esc(si.main) + (si.warn ? ` · <span class="warn">${esc(si.warn)}</span>` : ''); box.style.bottom = state.sectionCut ? '132px' : '78px'; } else box.hidden = true;
+    applySection();
+  }
+
+  // section: a vertical cut plane across X or Y at an adjustable position; cut faces show dark
+  function applySection() {
+    const on = state.sectionCut;
+    let lo, hi;
+    if (A) { const e = A.extMM, k = state.secAxis === 'x' ? 0 : 1; const p0 = A.map(e.loMM[0], e.loMM[1], e.loMM[2]), p1 = A.map(e.hiMM[0], e.hiMM[1], e.hiMM[2]); lo = Math.min(p0[k === 0 ? 0 : 2], p1[k === 0 ? 0 : 2]); hi = Math.max(p0[k === 0 ? 0 : 2], p1[k === 0 ? 0 : 2]); }
+    else if (blockGroup && blockGroup.children.length) { const b = new THREE.Box3().setFromObject(blockGroup); const k = state.secAxis === 'x' ? 'x' : 'z'; lo = b.min[k] - assemblyGroup.position[k]; hi = b.max[k] - assemblyGroup.position[k]; }
+    else { lo = -1; hi = 1; }
+    const c = lo + (hi - lo) * state.secPos;
+    // plane in world space (group may be shifted in the builder); keep the part on the far side of the camera's view
+    if (state.secAxis === 'x') clipPlane.set(new THREE.Vector3(-1, 0, 0), c + assemblyGroup.position.x);
+    else clipPlane.set(new THREE.Vector3(0, 0, -1), c + assemblyGroup.position.z);
+    const planes = on ? [clipPlane] : [];
+    SEC.plane.set(clipPlane.normal.x, clipPlane.normal.y, clipPlane.normal.z, clipPlane.constant); SEC.group.copy(assemblyGroup.position);
+    if (A) { A.mesh.material.clippingPlanes = planes; A.edges.material.clippingPlanes = planes; A.cut.material.clippingPlanes = planes; A.cut.visible = on; if (A.ovl) A.ovl.children.forEach(o => { o.material.clippingPlanes = planes; }); }
+    if (blockGroup) Object.values(blockMats).concat([blockEdgeMat, activeEdgeMat]).forEach(m => { m.clippingPlanes = planes; m.clipShadows = true; });
+    sectionBar.hidden = !on;
+  }
+
+  // ------------------------------------------------------------------ static (reference) analysis
+  const provider = () => current && current.provider;
+  function currentLambda() { const p = provider(); return p ? p.lambda(state.friction, curGK(), state.direction) : null; }
+  function fixedLambda() { const p = provider(); return p ? p.lambda(state.friction, 'fixed', state.direction) : null; }
+  function currentMech() { const p = provider(); return p ? p.mech(state.friction, curGK(), state.direction) : null; }
+  function classify(mech, lam) {
+    if (!mech || !mech.length || !lam) return null;
+    const mag = mech.map(r => Math.hypot(r[0], r[1], r[2]) + Math.hypot(r[3], r[4], r[5])), mx = Math.max(...mag, 1e-9);
+    const moving = mag.filter(x => x / mx > 0.35).length / mech.length;
+    if (!state.fixed && lam >= state.ground * Math.cos(Math.PI / 8) - 0.002 && moving > 0.8) return { key: 'slide', global: true, label: T('全体が滑る', 'Whole form slides') };
+    if (moving > 0.9) return { key: 'tip', global: true, label: T('全体が転倒', 'Whole form overturns') };
+    return { key: 'local', global: false, label: T('部分的に崩壊', 'Local collapse') };
+  }
+
+  // ------------------------------------------------------------------ earthquake (time history, dyn.js in the worker)
+  const LEVELS = [{ I: 4.75, ja: '5弱', en: '5 Lower' }, { I: 5.25, ja: '5強', en: '5 Upper' }, { I: 5.75, ja: '6弱', en: '6 Lower' }, { I: 6.25, ja: '6強', en: '6 Upper' }, { I: 6.75, ja: '7', en: '7' }];
+  LEVELS.forEach(L => Object.defineProperty(L, 'label', { get: () => T(L.ja, L.en) }));
+  const shindoName = L => T('震度' + L.ja, 'Intensity ' + L.en);
+  const GRADES = [{ ja: '無被害', en: 'No damage', color: '#73c575' }, { ja: '軽微', en: 'Minor', color: '#a9c95a' }, { ja: '損傷', en: 'Damaged', color: '#e59a24' }, { ja: '倒壊の恐れ', en: 'Risk of collapse', color: '#eb4721' }];
+  GRADES.forEach(G => Object.defineProperty(G, 'label', { get: () => T(G.ja, G.en) }));
+  const RECS = window.FH_RECORDS || [];
+  const recOf = key => RECS.find(r => r.key === key);
+  const shortRec = r => (T({ std: '標準の揺れ' }, { std: 'Standard motion' })[r.key] || r.key);
+  const REC_EN = { kobe: ['1995 Southern Hyogo (Great Hanshin) earthquake, M7.3', 'Kobe, JMA Kobe station'], kumamoto: ['2016 Kumamoto earthquake (main shock), M7.3', 'Kasuga, Nishi-ku, Kumamoto (JMA)'],
+    noto: ['2024 Noto Peninsula earthquake, M7.6', 'Fugeshi-machi, Wajima (JMA)'], tohoku: ['2011 Tohoku earthquake (Great East Japan earthquake), M9.0', 'Furukawa, Osaki (JMA)'] };
+  const recName = r => T(r.name, (REC_EN[r.key] || [r.en])[0]), recSite = r => T(r.site, (REC_EN[r.key] || ['', 'shaped to the Japanese building-code design spectrum'])[1]);
+  const quakeCache = new Map();          // condition key -> result
+  const muGNow = () => state.fixed ? 3.0 : state.ground;
+  const condKey = (rec, I) => [current && current.parts ? partsSig(current.parts) : '-', panelKey(), state.friction.toFixed(2), state.fixed ? 'fixed' : state.ground.toFixed(1), state.direction, state.clear.toFixed(2), state.screws, rec, I].join('|');
+  const isDefaultSettleCond = () => Math.abs(state.friction - 0.4) <= 1e-6 && !state.fixed && Math.abs(state.ground - 0.4) <= 1e-6 && Math.abs(state.clear - 0.5) <= 1e-6 && state.screws === 0;
+  const loadedDyn = {};
+  function loadDyn(key) {
+    window.FH_DYN = window.FH_DYN || {};
+    if (window.FH_DYN[key]) return Promise.resolve(window.FH_DYN[key]);
+    if (!(D.dynPrecomputed || []).includes(key)) return Promise.resolve(null);
+    if (!loadedDyn[key]) loadedDyn[key] = new Promise(res => { const sc = document.createElement('script'); sc.src = 'dyn_' + key + '.js'; sc.onload = () => res(window.FH_DYN[key] || null); sc.onerror = () => res(null); document.head.appendChild(sc); });
+    return loadedDyn[key];
+  }
+  function precomputedQuake(rec, I) {
+    const T = window.FH_DYN && window.FH_DYN[panelKey()];
+    const pk = current && presetKey(current.sel);
+    if (!T || !pk || !isDefaultSettleCond() || state.direction !== 0) return undefined;
+    const F = T[pk]; if (!F) return undefined;
+    return F.free && F.free[rec] ? F.free[rec][I.toFixed(2)] : undefined;
+  }
+  function settleInfo() {
+    const T = window.FH_DYN && window.FH_DYN[panelKey()];
+    const pk = current && presetKey(current.sel);
+    if (!T || !pk || !isDefaultSettleCond()) return null;
+    return T[pk] ? T[pk].settle : null;
+  }
+  function quakeResult(rec, I) { return quakeCache.get(condKey(rec, I)) || precomputedQuake(rec, I) || null; }
+  function maxSafeLevel(rec) {
+    const st = settleInfo(); if (st && st.grade === 3) return { text: T('自重で崩れる恐れ', 'May fail under its own weight'), idx: -2 };
+    const rs = LEVELS.map(L => quakeResult(rec, L.I));
+    const ff = rs.findIndex(r => r && r.grade === 3);
+    if (ff === 0) return { text: T('5弱未満', 'below 5 Lower'), idx: -1 };
+    if (ff > 0) return rs.slice(0, ff).every(r => r) ? { text: LEVELS[ff - 1].label, idx: ff - 1 } : { text: LEVELS[ff - 1].label + '?', idx: ff - 1, partial: true };
+    if (rs.every(r => r)) return { text: '7', idx: 4, all: true };
+    const known = rs.map((r, i) => r ? i : -1).filter(i => i >= 0);
+    return known.length ? { text: T(LEVELS[Math.max(...known)].label + '以上', LEVELS[Math.max(...known)].label + ' or more'), idx: Math.max(...known), partial: true } : null;
+  }
+
+  const quakePool = makeWorkerPool(), batchPool = makeWorkerPool();
+  const batchBtn = $('batchBtn');
+  let batch = null;      // {rec, todo:[levels], done, cond0}
+  function batchLabel() {
+    if (batch) return T(`計算中… ${batch.done}/${batch.total}（押すと中止）`, `Computing… ${batch.done}/${batch.total} (click to stop)`);
+    return T('全部の震度を計算する', 'Compute every intensity');
+  }
+  async function runBatch() {
+    if (batch) { batchPool.cancel(); batch = null; batchBtn.textContent = batchLabel(); return; }
+    if (!current || !current.parts || !current.parts.length) return;
+    const rec = state.rec, todo = LEVELS.filter(L => !quakeResult(rec, L.I));
+    if (!todo.length) return;
+    const parts = current.parts, mine = { rec, total: todo.length, done: 0 }; batch = mine; batchBtn.textContent = batchLabel();
+    for (const L of todo) {
+      const cond = condKey(rec, L.I);
+      try {
+        const res = await batchPool.call({ type: 'quake', noFrames: true, parts, panel: [state.panel.a, state.panel.t], mu: state.friction, muG: muGNow(), mat: { clear: state.clear / 1000, screwsPerPair: state.screws }, rec, I: L.I, angle: state.direction });
+        if (batch !== mine) return;
+        quakeCache.set(cond, res); mine.done++; batchBtn.textContent = batchLabel(); updateUI();
+      } catch (e) { if (batch === mine) { batch = null; batchBtn.textContent = batchLabel(); } return; }
+    }
+    if (batch === mine) { batch = null; batchBtn.textContent = batchLabel(); updateUI(); }
+  }
+  batchBtn.addEventListener('click', runBatch);
+  function stopBatch() { if (batch) { batchPool.cancel(); batch = null; batchBtn.textContent = batchLabel(); } }
+  const Q = { job: null, cond: null, t: [], f: [], rel: [], com: null, dur: 0, dt: 0, playing: false, playT: 0, done: false, result: null, progress: 0, err: null, n: 0, started: 0 };
+  function resetPose() {
+    if (!A || !A.posed) return;
+    A.g.getAttribute('position').array.set(A.basePos); A.eg.getAttribute('position').array.set(A.baseEPos);
+    if (A.baseNorm) A.g.getAttribute('normal').array.set(A.baseNorm);
+    if (A.baseCutNormal) A.g.getAttribute('cutNormal').array.set(A.baseCutNormal);
+    if (A.baseCutOrigin) A.g.getAttribute('cutOrigin').array.set(A.baseCutOrigin);
+    A.g.getAttribute('position').needsUpdate = true; A.eg.getAttribute('position').needsUpdate = true; A.g.getAttribute('normal').needsUpdate = true;
+    A.g.getAttribute('cutNormal').needsUpdate = true; A.g.getAttribute('cutOrigin').needsUpdate = true;
+    A.posed = false;
+  }
+  function stopQuake(keepResult) {
+    if (Q.job) { quakePool.cancel(); Q.job = null; }
+    Q.playing = false; Q.t = []; Q.f = []; Q.rel = []; Q.done = false; Q.cond = null; Q.err = null; Q.progress = 0; Q.dt = 0;
+    if (!keepResult) Q.result = null;
+    resetPose(); quakePlayer.hidden = true; setPlayIcon();
+  }
+  const stopShake = () => stopQuake();
+  function setPlayIcon() { qpIcon.innerHTML = Q.playing ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>' : '<polygon points="6,4 20,12 6,20"/>'; }
+  function startQuake() {
+    if (!current || !current.parts || !current.parts.length) return;
+    stopQuake(); stopBuildPlay(); state.buildStep = current.parts.length;
+    const L = LEVELS[state.level], cond = condKey(state.rec, L.I);
+    Object.assign(Q, { cond, dur: recOf(state.rec).dur, started: performance.now(), playing: true, playT: 0 });
+    quakePlayer.hidden = false; setPlayIcon(); drawChart();
+    const job = quakePool.call({ type: 'quake', parts: current.parts, panel: [state.panel.a, state.panel.t], mu: state.friction, muG: muGNow(), mat: { clear: state.clear / 1000, screwsPerPair: state.screws }, rec: state.rec, I: L.I, angle: state.direction }, m => {
+      if (Q.job !== job) return;
+      if (m.kind === 'init') { Q.com = m.com; Q.n = m.n; Q.dur = m.dur; Q.nc = m.nc; Q.dt = m.dt; }
+      else if (m.kind === 'frames') { const n7 = 7 * Q.n; m.t.forEach((t, i) => { Q.t.push(t); Q.f.push(m.f.subarray(i * n7, (i + 1) * n7)); Q.rel.push(m.rel.subarray(i * Q.n, (i + 1) * Q.n)); }); }
+      else if (m.kind === 'p') Q.progress = Math.max(0, m.p);
+    });
+    Q.job = job;
+    job.then(res => { if (Q.job !== job) return; Q.job = null; Q.done = true; Q.result = res; quakeCache.set(cond, res); drawChart(); quakeStatusText(); updateUI(); })
+      .catch(err => { if (Q.job !== job) return; Q.job = null; Q.err = err.message === 'cancelled' ? null : engineError(err); drawChart(); quakeStatusText(); updateUI(); });
+    updateUI();
+  }
+  // pose every panel from a frame: displacement of the centre of mass + rotation (physics z-up -> display y-up)
+  function poseFrame(idx) {
+    if (!A || !Q.com || !Q.f[idx]) return;
+    const f = Q.f[idx], s = state.mag;
+    const pos = A.g.getAttribute('position').array, epos = A.eg.getAttribute('position').array, nrm = A.g.getAttribute('normal').array;
+    const cNorm = A.g.getAttribute('cutNormal').array, cOrig = A.g.getAttribute('cutOrigin').array;
+    if (!A.baseNorm) A.baseNorm = nrm.slice();
+    const q = new THREE.Quaternion(), m4 = new THREE.Matrix4();
+    A.order.forEach((pi, n) => {
+      const o = 7 * pi, c = A.map(Q.com[3 * pi] * 1000, Q.com[3 * pi + 1] * 1000, Q.com[3 * pi + 2] * 1000);
+      const t = [f[o] * s, f[o + 2] * s, -f[o + 1] * s];
+      q.set(f[o + 4], f[o + 6], -f[o + 5], f[o + 3]);
+      if (q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w);
+      if (s !== 1) { const w = Math.max(-1, Math.min(1, q.w)), ang = 2 * Math.acos(w), sn = Math.sqrt(1 - w * w); if (sn > 1e-9) { const a2 = Math.min(ang * s, Math.PI) / 2; q.set(q.x / sn * Math.sin(a2), q.y / sn * Math.sin(a2), q.z / sn * Math.sin(a2), Math.cos(a2)); } }
+      m4.makeRotationFromQuaternion(q); const e = m4.elements;
+      const mv = (arr, base, cnt, rotOnly) => {
+        for (let k = 0; k < cnt; k++) {
+          const i3 = 3 * (n * cnt + k);
+          const x = base[i3] - (rotOnly ? 0 : c[0]), y = base[i3 + 1] - (rotOnly ? 0 : c[1]), z = base[i3 + 2] - (rotOnly ? 0 : c[2]);
+          arr[i3] = (rotOnly ? 0 : c[0] + t[0]) + e[0] * x + e[4] * y + e[8] * z;
+          arr[i3 + 1] = (rotOnly ? 0 : c[1] + t[1]) + e[1] * x + e[5] * y + e[9] * z;
+          arr[i3 + 2] = (rotOnly ? 0 : c[2] + t[2]) + e[2] * x + e[6] * y + e[10] * z;
+        }
+      };
+      mv(pos, A.basePos, NV, false); mv(epos, A.baseEPos, NE, false); mv(nrm, A.baseNorm, NV, true);
+      const p3 = 3 * n;
+      const rnx = A.restCutN[p3], rny = A.restCutN[p3 + 1], rnz = A.restCutN[p3 + 2];
+      const nxc = e[0] * rnx + e[4] * rny + e[8] * rnz, nyc = e[1] * rnx + e[5] * rny + e[9] * rnz, nzc = e[2] * rnx + e[6] * rny + e[10] * rnz;
+      const dx = A.restCutO[p3] - c[0], dy = A.restCutO[p3 + 1] - c[1], dz = A.restCutO[p3 + 2] - c[2];
+      const ox = c[0] + t[0] + e[0] * dx + e[4] * dy + e[8] * dz, oy = c[1] + t[1] + e[1] * dx + e[5] * dy + e[9] * dz, oz = c[2] + t[2] + e[2] * dx + e[6] * dy + e[10] * dz;
+      for (let k = 0; k < NV; k++) {
+        const i3 = 3 * (n * NV + k);
+        cNorm[i3] = nxc; cNorm[i3 + 1] = nyc; cNorm[i3 + 2] = nzc;
+        cOrig[i3] = ox; cOrig[i3 + 1] = oy; cOrig[i3 + 2] = oz;
+      }
+    });
+    A.g.getAttribute('position').needsUpdate = true; A.eg.getAttribute('position').needsUpdate = true; A.g.getAttribute('normal').needsUpdate = true;
+    A.g.getAttribute('cutNormal').needsUpdate = true; A.g.getAttribute('cutOrigin').needsUpdate = true;
+    A.posed = true;
+  }
+  const REL_COL = [[0, WOOD], [2, new THREE.Color(0xe8cf7a)], [10, new THREE.Color(0xe59a24)], [60, new THREE.Color(0xeb4721)]];
+  function relColor(mm, out) {
+    if (mm <= REL_COL[0][0]) return out.copy(REL_COL[0][1]);
+    for (let i = 1; i < REL_COL.length; i++) if (mm <= REL_COL[i][0]) { const [a0, c0] = REL_COL[i - 1], [a1, c1] = REL_COL[i]; return out.copy(c0).lerp(c1, (mm - a0) / (a1 - a0)); }
+    return out.copy(REL_COL[REL_COL.length - 1][1]);
+  }
+  function quakeRel() {
+    if (Q.rel.length) return Q.rel[Math.min(Q.rel.length - 1, Math.round(Q.playT * 25))];
+    const r = quakeResult(state.rec, LEVELS[state.level].I);
+    if (r && r.rel && current && current.parts && r.rel.length === current.parts.length) return r.rel;
+    return null;
+  }
+  function drawChart() {
+    const cv = qpChart, W = cv.width = Math.max(300, Math.round(cv.clientWidth * 2) || 600), H = cv.height = 96, ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+    const rec = recOf(state.rec); if (!rec || !window.FHD) return;
+    if (!rec._dec) { const dec = b64 => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Int16Array(u.buffer); }; rec._dec = Object.assign({}, rec, { ns: dec(rec.ns), ew: dec(rec.ew), ud: dec(rec.ud) }); }
+    const g = FHD.groundFn(rec._dec, LEVELS[state.level].I, state.direction, true), dur = rec.dur;
+    const nSamp = rec._dec.ns.length, fs = rec.fs;
+    const xsMin = new Float32Array(W).fill(Infinity), xsMax = new Float32Array(W).fill(-Infinity);
+    const ysMin = new Float32Array(W).fill(Infinity), ysMax = new Float32Array(W).fill(-Infinity);
+    let mx = 0;
+    for (let s = 0; s < nSamp; s++) {
+      const t = s / fs; if (t > dur) break;
+      const a = g(t);
+      mx = Math.max(mx, Math.abs(a[0]), Math.abs(a[1]));
+      const col = Math.min(W - 1, Math.floor((t / dur) * W));
+      if (a[0] < xsMin[col]) xsMin[col] = a[0]; if (a[0] > xsMax[col]) xsMax[col] = a[0];
+      if (a[1] < ysMin[col]) ysMin[col] = a[1]; if (a[1] > ysMax[col]) ysMax[col] = a[1];
+    }
+    const sc = (H / 2 - 6) / (mx || 1);
+    const band = (lo, hi, col) => {
+      ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.beginPath();
+      for (let i = 0; i < W; i++) {
+        if (lo[i] > hi[i]) continue;
+        const y0 = H / 2 - hi[i] * sc, y1 = H / 2 - lo[i] * sc;
+        ctx.moveTo(i + 0.5, y0); ctx.lineTo(i + 0.5, Math.abs(y1 - y0) < 1 ? y0 + 1 : y1);
+      }
+      ctx.stroke();
+    };
+    band(ysMin, ysMax, 'rgba(23,23,23,0.28)'); band(xsMin, xsMax, 'rgba(235,71,33,0.85)');
+    const done = Q.t.length ? Q.t[Q.t.length - 1] / dur : 0;
+    if (Q.job && done < 1) { ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(done * W, 0, W - done * W, H); }
+    if (Q.t.length || Q.done) { const x = Q.playT / dur * W; ctx.strokeStyle = '#171717'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    ctx.fillStyle = '#727272'; ctx.font = '20px Arimo, sans-serif';
+    ctx.fillText(T(`最大 ${Math.round(mx * 100)} gal（X方向：赤、Y方向：灰）`, `Peak ${Math.round(mx * 100)} gal (X: red, Y: grey)`), 8, 22);
+  }
+  let lastTick = 0, lastDrawn = -1, lastChartDraw = 0;
+  function tickQuake(now) {
+    const dtR = lastTick ? Math.min(0.1, (now - lastTick) / 1000) : 0; lastTick = now;
+    if (!Q.cond || quakePlayer.hidden) return;
+    const avail = Q.t.length ? Q.t[Q.t.length - 1] : 0;
+    if (Q.playing && Q.t.length) {
+      Q.playT = Math.min(Q.playT + dtR, avail);
+      if (Q.done && Q.playT >= avail - 1e-6) { Q.playing = false; setPlayIcon(); drawChart(); }
+    }
+    const idx = Math.min(Q.t.length - 1, Math.max(0, Math.round(Q.playT * 25)));
+    if (idx >= 0 && idx !== lastDrawn) { poseFrame(idx); lastDrawn = idx; paint(); }
+    qpSlider.value = Q.dur ? Math.round(Q.playT / Q.dur * 1000) : 0;
+    qpTime.textContent = `${Q.playT.toFixed(1)} / ${Q.dur.toFixed(1)} s`;
+    if ((Q.playing || Q.job) && now - lastChartDraw >= 100) { lastChartDraw = now; drawChart(); quakeStatusText(); }
+  }
+  function quakeStatusText() {
+    if (Q.err) { qpStatus.textContent = T('計算できませんでした：', 'The calculation failed: ') + Q.err; return; }
+    if (Q.job) {
+      const el = (performance.now() - Q.started) / 1000, p = Q.progress, eta = p > 0.02 ? el / p * (1 - p) : null;
+      const dtStr = (Q.dt || 0.00006).toFixed(5);
+      qpStatus.textContent = T(`計算中… ${Math.round(p * 100)}%` + (eta != null ? `（残り約${eta < 90 ? Math.ceil(eta) + '秒' : Math.ceil(eta / 60) + '分'}）` : '') + `。計算できたところまで再生しています。パネル${Q.n || current.parts.length}枚・接触点${Q.nc || '…'}か所を、${dtStr}秒刻みで計算しています。`,
+        `Computing… ${Math.round(p * 100)}%` + (eta != null ? ` (about ${eta < 90 ? Math.ceil(eta) + ' s' : Math.ceil(eta / 60) + ' min'} left)` : '') + `. Playback follows the calculation as it goes. ${Q.n || current.parts.length} panels and ${Q.nc || '…'} contact points, stepped every ${dtStr} s.`);
+      return;
+    }
+    const r = Q.result; if (!r) { qpStatus.textContent = ''; return; }
+    qpStatus.textContent = r.tCollapse >= 0
+      ? T(`${r.tCollapse.toFixed(1)}秒の時点で、ほぞが半分以上外れたパネルが出ました（＝倒壊の始まり）。そのあとも揺れの終わりまで動きを計算して表示しています（落ちたパネルは床や地面で止まります）。ただし崩れたあとの動きは目安で、判定はほぞが外れ始めた1秒後までの値で行っています。`,
+        `At ${r.tCollapse.toFixed(1)} s a panel came more than halfway out of its finger joint – the start of collapse. The motion is still computed to the end of the shaking (loose panels land on floors or the ground), but the motion after collapse is only indicative; the damage grade uses the values up to one second after that moment.`)
+      : T('計算が終わりました。スライダーで好きな時点を見られます。色は、その時点までに隣のパネルとずれた最大の量です。', 'Done. Use the slider to look at any moment. Colour shows the largest slip against neighbouring panels up to that moment.');
+  }
+
+  // ------------------------------------------------------------------ UI update
+  function updateSliderFill(el, color) {
+    const min = parseFloat(el.min), max = parseFloat(el.max), val = parseFloat(el.value), pct = ((val - min) / (max - min)) * 100;
+    el.style.background = `linear-gradient(to right, ${color} 0%, ${color} ${pct}%, #eeeeee ${pct}%, #eeeeee 100%)`;
+  }
+  const fmtMM = x => x == null || isNaN(x) ? '—' : x < 1 ? `${x.toFixed(1)}<span>mm</span>` : x < 1000 ? `${Math.round(x)}<span>mm</span>` : `${(x / 1000).toFixed(2)}<span>m</span>`;
+  const hangCache = new Map();
+  function hangCount() {
+    if (!current || !current.parts) return null;
+    const parts = current.parts, m = metric, rho = panelDensity(), pk = panelKey();
+    const key = partsSig(parts) + '|' + pk;
+    if (hangCache.has(key)) return hangCache.get(key);
+    hangCache.set(key, null);
+    setTimeout(() => {
+      try {
+        const cm = FH.contactModel(parts, m), up = new Map(), reach = new Set();
+        for (const [a, b, ax] of cm.pts) { if (ax !== 2) continue; if (a < 0) reach.add(b); else { if (!up.has(a)) up.set(a, new Set()); up.get(a).add(b); } }
+        const st = [...reach]; while (st.length) { const a = st.pop(); for (const b of (up.get(a) || [])) if (!reach.has(b)) { reach.add(b); st.push(b); } }
+        const list = parts.map((_, i) => i).filter(i => !reach.has(i));
+        let vol = 0; parts.forEach(p => { const o = FH.partOff(p); for (const c of FH.partCells(p)) { let v = 1; for (let k = 0; k < 3; k++) v *= (FH.realX(m, c[k] + 1, o[k]) - FH.realX(m, c[k], o[k])) / 1000; vol += v; } });
+        hangCache.set(key, { list, mass: vol * rho });
+        if (current && current.parts === parts && panelKey() === pk) updateUI();
+      } catch (e) { /* leave blank */ }
+    }, 30);
+    return null;
+  }
+  // effective density of the sandwich panel (OSB skins + EPS core) for the current panel thickness
+  function panelDensity() {
+    const m = window.FHD ? FHD.MAT : { tO: 0.012, rhoO: 640, rhoE: 20 }, t = state.panel.t / 1000, tOSB = Math.min(t, 2 * m.tO);
+    return (tOSB * m.rhoO + Math.max(0, t - tOSB) * m.rhoE) / t;
+  }
+  function renderChips() {
+    if (!recChips.children.length) {
+      RECS.forEach(r => { const b = document.createElement('button'); b.className = 'tool-pill'; b.dataset.rec = r.key; b.textContent = shortRec(r); b.addEventListener('click', () => { state.rec = r.key; stopQuake(); updateUI(); }); recChips.appendChild(b); });
+      LEVELS.forEach((L, i) => { const b = document.createElement('button'); b.className = 'tool-pill'; b.dataset.level = i; b.textContent = L.label; b.addEventListener('click', () => { state.level = i; stopQuake(); updateUI(); }); shindoChips.appendChild(b); });
+    }
+    recChips.querySelectorAll('[data-rec]').forEach(b => { const r = recOf(b.dataset.rec); b.textContent = shortRec(r); b.title = T(`${r.name}・${r.site}（記録の計測震度 ${r.I.toFixed(2)}）`, `${recName(r)} – ${recSite(r)} (instrumental intensity ${r.I.toFixed(2)})`); b.classList.toggle('active', b.dataset.rec === state.rec); });
+    shindoChips.querySelectorAll('[data-level]').forEach(b => { b.textContent = LEVELS[+b.dataset.level].label; b.classList.toggle('active', +b.dataset.level === state.level); });
+    const rec = recOf(state.rec), L = LEVELS[state.level];
+    if (rec) shindoInfo.textContent = T(`標準の揺れを ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} 倍（最大 ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal）`, `standard motion × ${Math.pow(10, (L.I - rec.I) / 2).toFixed(2)} (peak ${Math.round(rec.pgaH * Math.pow(10, (L.I - rec.I) / 2))} gal)`);
+  }
+  function renderGradeTable() {
+    gradeTable.innerHTML = '';
+    const add = (cls, txt, title) => { const d = document.createElement(cls === 'gc' ? 'button' : 'div'); d.className = cls; d.textContent = txt; if (title) d.title = title; gradeTable.appendChild(d); return d; };
+    add('gh', ''); LEVELS.forEach(L => add('gh', L.label));
+    RECS.forEach(r => {
+      add('gr', shortRec(r), r.name);
+      LEVELS.forEach((L, i) => {
+        const res = quakeResult(r.key, L.I), c = add('gc', res ? ['○', '△', '▲', '×'][res.grade] : '·', res ? GRADES[res.grade].label + T(`（ずれ最大 ${res.joint.toFixed(1)}mm）`, ` (max slip ${res.joint.toFixed(1)} mm)`) : T('未計算：押すと選んで「揺らす」で計算できます', 'Not computed yet: click to select it, then press Shake'));
+        c.className = 'gc ' + (res ? 'g' + res.grade : 'na') + (r.key === state.rec && i === state.level ? ' sel' : '');
+        c.addEventListener('click', () => { state.rec = r.key; state.level = i; stopQuake(); updateUI(); });
+      });
+    });
+  }
+  function updateBuildStepUI() {
+    const n = current && current.parts ? current.parts.length : 0;
+    buildOrderSlider.max = Math.max(0, n);
+    if (state.buildStep > n) state.buildStep = n;
+    buildOrderSlider.value = state.buildStep; buildCountText.textContent = `${state.buildStep} / ${n}`;
+    updateSliderFill(buildOrderSlider, '#171717');
+    paint();
+  }
+  function updateUI() {
+    const p = provider(); if (staticBox.open && p && p.ensure && current && current.parts) p.ensure();
+    const hasParts = !!(current && current.parts && current.parts.length);
+    renderChips(); renderGradeTable();
+    const L = LEVELS[state.level], rec = recOf(state.rec);
+    const res = hasParts ? (Q.cond === condKey(state.rec, L.I) && Q.result ? Q.result : quakeResult(state.rec, L.I)) : null;
+    // badge = result for the chosen record and intensity
+    if (!hasParts) { verdictBadge.textContent = '—'; verdictBadge.style.background = '#999999'; }
+    else if (Q.job) { verdictBadge.textContent = T('計算中', 'Computing'); verdictBadge.style.background = '#999999'; }
+    else if (!res) { verdictBadge.textContent = T('未計算', 'Not run'); verdictBadge.style.background = '#999999'; }
+    else { verdictBadge.textContent = GRADES[res.grade].label; verdictBadge.style.background = GRADES[res.grade].color; }
+    verdictBadge.className = 'verdict-badge';
+    // gauge = largest intensity without collapse for this record
+    const ms = hasParts ? maxSafeLevel(state.rec) : null, arcLen = 226.2;
+    const ratio = !ms ? 0 : ms.idx < 0 ? 0.04 : (ms.idx + 1) / 5, col = !ms ? '#cccccc' : ms.idx < 0 ? '#eb4721' : ms.idx >= 3 ? '#73c575' : ms.idx >= 1 ? '#e59a24' : '#eb4721';
+    gaugeArc.style.strokeDashoffset = (arcLen * (1 - ratio)).toFixed(1); gaugeArc.setAttribute('stroke', col); gaugeDot.setAttribute('fill', col);
+    const ang = Math.PI * (1 - ratio); gaugeDot.setAttribute('cx', (90 + 72 * Math.cos(ang)).toFixed(1)); gaugeDot.setAttribute('cy', (90 - 72 * Math.sin(ang)).toFixed(1));
+    lambdaVal.textContent = ms ? (ms.idx >= 0 ? T('震度', '') + ms.text : ms.text) : '—';
+    lambdaVal.style.fontSize = !ms ? '26px' : lambdaVal.textContent.length > 5 ? '17px' : '22px';
+    gaugeSub.textContent = T('倒れずに耐える最大の震度', 'Highest JMA intensity survived');
+    // text
+    const cond = T(`${state.fixed ? '基礎に固定' : `地面に置いただけ（摩擦${state.ground.toFixed(1)}）`}・パネルどうしの摩擦${state.friction.toFixed(2)}・揺れの向き${state.direction}°・すき間${state.clear}mm・ビス${state.screws ? '1本' : 'なし'}`,
+      `${state.fixed ? 'anchored' : `resting on the ground (friction ${state.ground.toFixed(1)})`}, panel friction ${state.friction.toFixed(2)}, direction ${state.direction}°, play ${state.clear} mm, ${state.screws ? '1 screw/joint' : 'no screws'}`);
+    if (!hasParts) verdictText.textContent = state.mode === 'create' ? T('ブロックで形をつくり、「パネルを割り付ける」を押すと揺らせます。', 'Stack blocks, then press “Lay out panels” to be able to shake the form.') : '—';
+    else if (Q.job) verdictText.textContent = T(`震度${L.label}の揺れで、パネル1枚ずつの動きを計算しています（${cond}）。`, `Computing how each panel moves in shaking of JMA intensity ${L.label} (${cond}).`);
+    else if (res) {
+      const st = settleInfo();
+      const g = res.grade, early = res.tCollapse >= 0 && res.tCollapse < 0.3;
+      const txt = T(['揺れのあいだ、パネルどうしのずれは2mm未満で、ほぼ動きません。',
+        'パネルがわずかにずれたり浮いたりしますが、揺れが収まるとほぼ元に戻ります。',
+        'パネルどうしがはっきりずれたり浮き上がったりします。倒れはしませんが、ずれが残る所があります。',
+        early ? '揺れが強くなる前から、摩擦だけで支えるパネルが自分の重さでずれ落ち、ほぞが半分以上外れます。' : 'ほぞが半分以上外れるパネルが出ます。そこから崩れ始めるおそれがあります。'][g],
+        ['Panels slip less than 2 mm against each other; the form barely moves.',
+        'Panels slip or lift slightly but settle back almost to where they were once the shaking stops.',
+        'Panels clearly slip or lift. The form stays up, but some joints are left out of place.',
+        early ? 'Even before the strong shaking arrives, panels held only by friction slide down under their own weight and come more than halfway out of their joints.' : 'Some panels come more than halfway out of their finger joints – the form may start to collapse from there.'][g]);
+      const sl = res.slide >= 1000 ? (res.slide / 1000).toFixed(2) + ' m' : Math.round(res.slide) + ' mm', stv = res.settle != null ? res.settle : st ? st.settle : 0;
+      verdictText.textContent = T(`震度${L.label}：`, `JMA ${L.label}: `) + txt
+        + (res.slide > 20 ? T(` 形全体は地面の上を最大${sl.replace(' ', '')}滑ります。`, ` The whole form slides up to ${sl} across the ground.`) : '')
+        + (res.screws > 0 ? T(` 留めているビス${res.screwsTotal ? res.screwsTotal + '本のうち' : ''}${res.screws}本が抜けるか、効かなくなります。`, ` ${res.screws}${res.screwsTotal ? ' of the ' + res.screwsTotal : ''} screws pull out or give way.`) : '')
+        + (res.crush > 1 ? T(` パネルの面の断熱材（EPS）が最大${res.crush.toFixed(0)}mmつぶれます。`, ` The EPS core under a panel face is crushed by up to ${res.crush.toFixed(0)} mm.`) : '')
+        + (stv > 2 ? T(` ※地震の前から、摩擦だけで支えるパネルが自分の重さで最大${Math.round(stv)}mmずれています（ずれの値は地震によって増えた分です）。`, ` Note: before the earthquake, panels held only by friction have already settled by up to ${Math.round(stv)} mm under their own weight (the slip values above are what the shaking adds).`) : '')
+        + T(`（${cond}）`, ` (${cond})`);
+    } else if (settleInfo() && settleInfo().grade === 3) verdictText.textContent = T(`地震の前に、自分の重さだけで、摩擦だけで支えるパネルがずれ落ち、${settleInfo().settle > 1000 ? 'そのまま下まで落ちます' : 'ほぞが外れ始めます（計算上のずれ ' + Math.round(settleInfo().settle) + 'mm）'}。ビスで留めていないため、すき間があると両脇の摩擦だけでは留まれません。ほぞのすき間やビスの有無で結果が大きく変わるため、「？」の説明もご覧ください。「揺らす」で動きを確かめられます。`,
+      `Even without an earthquake, panels held only by friction slide down under their own weight and ${settleInfo().settle > 1000 ? 'fall through' : 'start to leave their joints (computed slip ' + Math.round(settleInfo().settle) + ' mm)'}. With no screws, friction at the sides cannot hold them once the joints have play. The result depends strongly on the play and on whether screws are used – see the “?” notes. Press Shake to watch it.`);
+    else verdictText.textContent = T(`この条件（${cond}）では、まだ計算していません。「揺らす」を押すと、パネル1枚ずつの動きを計算して再生します。`, `Not computed yet for these conditions (${cond}). Press Shake to compute how every panel moves and play it back.`);
+    // cards
+    const show = res || null;
+    qJoint.innerHTML = show ? fmtMM(show.joint) : '—'; qRes.innerHTML = show ? fmtMM(show.res) : '—';
+    qSlide.innerHTML = show ? fmtMM(show.slide) : '—'; qUplift.innerHTML = show ? fmtMM(show.uplift) : '—';
+    const crushTxt = show && show.crush > 0.05 ? T(`・つぶれ${show.crush.toFixed(1)}mm`, ` · crushed ${show.crush.toFixed(1)} mm`) : '';
+    qPress.innerHTML = show ? `${show.press.toFixed(2)}<span>${T('N/mm²（目安0.10）', 'N/mm² (limit 0.10)')}${crushTxt}</span>` : '—';
+    qPress.style.color = show && show.crush > 0.05 ? '#eb4721' : show && show.press > 0.085 ? '#e59a24' : '';
+    const stl = show && show.settle != null ? show.settle : (settleInfo() ? settleInfo().settle : null);
+    qSettle.innerHTML = stl != null ? fmtMM(stl) : '—'; qSettle.style.color = stl > 10 ? '#eb4721' : stl > 2 ? '#e59a24' : '';
+    { const pp = metric.panel; panelVal.innerHTML = `${fmtD(pp[0])}×${fmtD(pp[1])}<span>×${fmtD(pp[2])}mm</span>`; panelVal.style.fontSize = '15px'; }
+    [qJoint, qRes, qSlide, qUplift, qPress, qSettle].forEach(e => { e.style.fontSize = '17px'; });
+    const hc = hasParts ? hangCount() : null;
+    hangVal.innerHTML = hc ? `${hc.list.length}<span>${T('枚', 'panels')}</span>` : '—'; hangVal.style.color = hc && hc.list.length ? '#e59a24' : '';
+    massVal.innerHTML = hc ? `${(hc.mass / 1000).toFixed(1)}<span>t</span>` : '—';
+    // shake button
+    if (Q.job) { shakeBtnText.textContent = T('計算をやめる', 'Stop calculation'); shakeBtn.classList.add('shaking'); }
+    else { shakeBtn.classList.remove('shaking'); shakeBtnText.textContent = Q.cond === condKey(state.rec, L.I) && Q.t.length ? T('もう一度再生', 'Play again') : T('揺らす（計算して再生）', 'Shake (compute and play)'); }
+    shakeBtn.disabled = !hasParts;
+    if (!batch) { const allKnown = hasParts && LEVELS.every(L2 => quakeResult(state.rec, L2.I)); batchBtn.disabled = !hasParts || allKnown; batchBtn.textContent = allKnown ? T('全部の震度を計算済み', 'All intensities computed') : batchLabel(); }
+    // static reference
+    const fmtL = x => x == null || isNaN(x) ? '—' : x >= 1.995 ? '2.0+' : x.toFixed(2);
+    const computing = !!(p && p.busy && p.busy());
+    const lFree = hasParts && p ? p.lambda(state.friction, gkFor(false, state.ground), state.direction) : null;
+    const lFix = hasParts ? fixedLambda() : null;
+    freeVal.textContent = lFree == null ? (computing ? T('計算中', 'Computing') : '—') : fmtL(lFree);
+    fixedVal.textContent = lFix == null ? (computing ? T('計算中', 'Computing') : '—') : fmtL(lFix);
+    const lam = currentLambda(), hasLam = lam != null && !isNaN(lam), cl = hasLam ? classify(currentMech(), lam) : null;
+    if (staticBox.open && engineErr && lFree == null) {
+      modeVal.textContent = T('計算不可', 'Unavailable'); modeVal.title = engineErr; freeVal.title = engineErr; fixedVal.title = engineErr;
+    } else {
+      modeVal.textContent = cl ? cl.label : '—'; modeVal.title = ''; freeVal.title = ''; fixedVal.title = '';
+    }
+    const kobe = recOf('std');
+    if (hasLam && kobe) { const I = lam <= 0 ? 0 : kobe.I + 2 * Math.log10(lam * 980.665 / kobe.pgaH); staticShindo.textContent = I < 4.5 ? T('震度4以下', '4 or below') : shindoName(LEVELS[I < 5 ? 0 : I < 5.5 ? 1 : I < 6 ? 2 : I < 6.5 ? 3 : 4]); }
+    else staticShindo.textContent = '—';
+    [freeVal, fixedVal, modeVal, staticShindo].forEach(e => { e.style.fontSize = '15px'; });
+    groundVal.textContent = state.fixed ? T('基礎に固定中', 'anchored') : state.ground.toFixed(1);
+    groundSlider.disabled = state.fixed; groundGroup.style.opacity = state.fixed ? 0.5 : 1;
+    updateSliderFill(groundSlider, '#171717');
+    clearVal.textContent = `${state.clear} mm`;
+    document.querySelectorAll('#clearChips [data-clear]').forEach(b => b.classList.toggle('active', Math.abs(parseFloat(b.dataset.clear) - state.clear) < 1e-6));
+    screwVal.textContent = state.screws ? T('各接合1本', '1 per joint') : T('なし', 'None');
+    document.querySelectorAll('#screwChips [data-screw]').forEach(b => b.classList.toggle('active', +b.dataset.screw === state.screws));
+
+    const n = hasParts ? current.parts.length : 0;
+    partCountVal.innerHTML = `${n}<span>${T('枚', '')}</span>`;
+    if (hasParts) {
+      const d = current.dimsMM;
+      dimVal.innerHTML = `${fmtM(d[0])}×${fmtM(d[1])}×${fmtM(d[2])}<span>m</span>`;
+      asmVal.textContent = current.complete ? T('できる', 'Yes') : current.core ? T(`${current.core}枚は一体で`, `${current.core} as one unit`) : T(`${current.removable}/${n}枚まで`, `${current.removable} of ${n}`);
+    } else { dimVal.innerHTML = '—'; asmVal.textContent = '—'; }
+    asmVal.style.fontSize = '15px'; dimVal.style.fontSize = '15px';
+    if (!stageNameInput.hidden) { /* editing name */ } else stageFormName.textContent = current ? current.title : '';
+    const pp = metric.panel;
+    stageFormDim.textContent = hasParts ? T(`${n}枚 · ${current.nBodies > 1 ? current.nBodies + '個の塊' : '1つの閉じた殻'} · パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`, `${n} panels · ${current.nBodies > 1 ? current.nBodies + ' shells' : 'one closed shell'} · panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`) : T(`パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}mm`, `Panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])} mm`);
+    formHelpBtn.hidden = !(state.mode === 'gallery' && current && presetKey(current.sel));
+
+    buildOrderSlider.max = Math.max(0, n);
+    if (state.buildStep > n) state.buildStep = n;
+    buildOrderSlider.value = state.buildStep; buildCountText.textContent = `${state.buildStep} / ${n}`;
+    updateSliderFill(buildOrderSlider, '#171717');
+    dirVal.textContent = `${state.direction}°` + T('（揺れの2方向をこの角度だけ回す）', ' (the two shaking directions are turned by this angle)'); updateSliderFill(dirSlider, '#171717');
+    frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717');
+    renderActions();
+    paint();
+  }
+
+  // ------------------------------------------------------------------ saved forms store (db, or this browser)
+  const Store = (() => {
+    let db = null, user = null, myId = null, mode = 'local';
+    const forms = new Map();          // key "uid/id" -> {id, owner, data}
+    const subs = new Map(); let rootUnsub = null; const names = {};
+    const listeners = [];
+    const LS = 'fithouse.forms.v1';
+    const emit = () => listeners.forEach(f => f());
+    function loadLocal() {
+      forms.clear();
+      try { (JSON.parse(localStorage.getItem(LS) || '[]')).forEach(f => forms.set('me/' + f.id, { id: f.id, owner: 'me', data: f })); } catch (e) { /* storage unavailable */ }
+      emit();
+    }
+    function saveLocal() {
+      try { localStorage.setItem(LS, JSON.stringify([...forms.values()].filter(f => f.owner === 'me').map(f => Object.assign({ id: f.id }, f.data)))); return true; } catch (e) { return false; }
+    }
+    function watchUser(uid) {
+      if (subs.has(uid) || subs.size > 50) return;
+      subs.set(uid, db.collection('forms/' + uid + '/items').onSnapshot(snap => {
+        for (const k of [...forms.keys()]) if (k.startsWith(uid + '/')) forms.delete(k);
+        snap.docs.forEach(d => forms.set(uid + '/' + d.id, { id: d.id, owner: uid, data: d.data() }));
+        resolveNames(); emit();
+      }, () => {}));
+    }
+    async function resolveNames() {
+      if (!user || !user.profiles) return;
+      const ids = [...new Set([...forms.values()].map(f => f.owner))].filter(id => id !== 'me' && !(id in names));
+      if (!ids.length) return;
+      try { const ps = await user.profiles(ids); ids.forEach(id => { names[id] = (ps && ps[id] && ps[id].name) || ''; }); emit(); } catch (e) { /* names stay blank */ }
+    }
+    // the original FitHouse forms are written once into the gallery as ordinary entries (anyone may then edit or delete them)
+    function seedData(f, i) {
+      const now = Date.now();
+      return { name: `${f.code} ${f.name}`, parts: f.parts, panel: [760, 120], preset: f.key, authorName: 'FitHouse', createdAt: now - i, updatedAt: now - 1000 - i };
+    }
+    async function seed() {
+      // browser-only (offline) copy; the shared gallery is filled once from outside the page
+      D.forms.forEach((f, i) => forms.set('me/' + f.key, { id: f.key, owner: 'me', data: seedData(f, i) }));
+      saveLocal(); try { localStorage.setItem('fithouse.seeded.v1', '1'); } catch (e) { /* ignore */ }
+      emit();
+    }
+    async function init() {
+      loadLocal();
+      try {
+        if (!(window.claude && window.claude.use)) return;
+        const [d, u] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+        if (!d || !u) return;
+        const id = await u.id(); if (!id) return;
+        db = d; user = u; myId = id; mode = 'db'; forms.clear();
+        rootUnsub = db.collection('forms').onSnapshot(snap => { snap.docs.forEach(doc => watchUser(doc.id)); }, () => {});
+        watchUser(myId); emit();
+      } catch (e) { /* keep local */ }
+      finally {
+        if (mode !== 'db') { let done = false; try { done = localStorage.getItem('fithouse.seeded.v1') === '1'; } catch (e) { done = true; } if (!done) seed(); }
+      }
+    }
+    return {
+      init, onChange: f => listeners.push(f),
+      mode: () => mode,
+      list: () => [...forms.values()].sort((a, b) => (b.data.updatedAt || 0) - (a.data.updatedAt || 0)),
+      get: (owner, id) => forms.get(owner + '/' + id),
+      isMine: f => f && (f.owner === 'me' || f.owner === myId),
+      author: f => (f.data && f.data.authorName) || (Store.isMine(f) ? T('あなた', 'You') : (names[f.owner] || T('共有メンバー', 'Team member'))),
+      async save(id, data, owner) {
+        const now = Date.now(); data = Object.assign({}, data, { updatedAt: now }); if (!data.createdAt) data.createdAt = now;
+        if (!id) id = 'f' + now.toString(36) + Math.random().toString(36).slice(2, 7);
+        if (mode === 'db') {
+          const o = owner && owner !== 'me' ? owner : myId;      // anyone may save over anyone's form
+          await db.doc('forms/' + o).set({ updatedAt: now });
+          await db.doc('forms/' + o + '/items/' + id).set(data);
+          forms.set(o + '/' + id, { id, owner: o, data }); emit();
+          return { owner: o, id };
+        }
+        forms.set('me/' + id, { id, owner: 'me', data });
+        if (!saveLocal()) throw new Error(T('このブラウザでは保存できませんでした（プライベートモードなど）。', 'This browser would not let the page save (private mode, for example).'));
+        emit(); return { owner: 'me', id };
+      },
+      async remove(f) {
+        if (mode === 'db') await db.doc('forms/' + f.owner + '/items/' + f.id).delete();
+        forms.delete(f.owner + '/' + f.id); if (mode !== 'db') saveLocal(); emit();
+      },
+    };
+  })();
+
+  // ------------------------------------------------------------------ selecting / showing forms
+  function builtin(key) { return D.forms.find(f => f.key === key); }
+  // a gallery entry that is still one of the original FitHouse forms, unchanged: its precomputed results can be used
+  function presetKey(sel) {
+    if (!sel) return null;
+    const f = Store.get(sel.owner, sel.id); const k = f && f.data && f.data.preset; if (!k) return null;
+    const b = builtin(k); return b && f.data.parts && f.data.parts.length === b.parts.length ? k : null;
+  }
+  function formTitle(f) {
+    const k = f.data.preset, b = k && builtin(k);
+    if (b && f.data.name === `${b.code} ${b.name}`) return `${b.code} ${formName(b)}`;
+    return f.data.name || T('名前のない形', 'Untitled form');
+  }
+  function firstForm() { const l = Store.list(); return l.length ? { kind: 'saved', id: l[0].id, owner: l[0].owner } : null; }
+  function showEmpty() {
+    state.sel = null; stopShake(); stopBuildPlay(); hideRename(); stopBatch(); resetConfirmDelete();
+    current = { title: T('ギャラリーに形がありません', 'The gallery is empty'), sel: null, parts: null };
+    clearAssembly(); markActive(); updateUI();
+  }
+  async function selectForm(sel) {
+    if (!sel || !Store.get(sel.owner, sel.id)) { const f = firstForm(); if (!f) { showEmpty(); return; } sel = f; }
+    state.sel = sel; stopShake(); stopBuildPlay(); hideRename(); stopBatch(); resetConfirmDelete(); engineErr = null;
+    const form = Store.get(sel.owner, sel.id);
+    const parts = form.data.parts, title = formTitle(form);
+    current = { title, sel, parts: null };
+    showParts(parts, {});
+    const live = liveProvider(partsSig(parts), parts);
+    current.provider = makeProvider(live, null);
+    const key = panelKey(), pk = presetKey(sel);
+    if (pk && D.precomputed.includes(key)) {
+      current.provider = pendingProvider;
+      const cur = current;
+      loadAnalysis(key).then(T => {
+        if (current !== cur || panelKey() !== key) return;
+        current.provider = makeProvider(live, T && T[pk] ? T[pk] : null); updateUI();
+      });
+    }
+    if (pk && !(window.FH_DYN && window.FH_DYN[key])) loadDyn(key).then(t => { if (t && current && current.sel === sel) updateUI(); });
+    markActive(); updateUI();
+  }
+
+  function markActive() {
+    galleryList.querySelectorAll('.gallery-item').forEach(b => {
+      const s = state.sel; b.classList.toggle('active', !!s && b.dataset.kind === s.kind && b.dataset.id === s.id && (b.dataset.owner || '') === (s.owner || ''));
+    });
+  }
+
+  // thumbnails
+  const thumbCache = new Map();
+  let thumbR = null, thumbScene = null, thumbCam = null, thumbMeshMat = null, thumbEdgeMat = null; const thumbQueue = [];
+  function thumbFor(key, parts, img) {
+    if (thumbCache.has(key)) { img.src = thumbCache.get(key); return; }
+    thumbQueue.push({ key, parts, img }); if (thumbQueue.length === 1) setTimeout(drainThumbs, 30);
+  }
+  function drainThumbs() {
+    if (!thumbQueue.length) return;
+    if (!thumbR) {
+      const cv = document.createElement('canvas'); cv.width = 168; cv.height = 168;
+      thumbR = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, preserveDrawingBuffer: true });
+      thumbScene = new THREE.Scene(); thumbScene.add(new THREE.HemisphereLight(0xfff9f2, 0xd9d2cc, 0.95));
+      const dl = new THREE.DirectionalLight(0xfff5e8, 0.8); dl.position.set(5, 9, 6); thumbScene.add(dl);
+      thumbCam = new THREE.PerspectiveCamera(30, 1, 0.1, 500);
+      thumbMeshMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
+      thumbEdgeMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5 });
+    }
+    const { key, parts, img } = thumbQueue.shift();
+    if (!thumbCache.has(key)) {
+      const ext = cellsExtent(parts);
+      const map = makeMap([(ext.loMM[0] + ext.hiMM[0]) / 2, (ext.loMM[1] + ext.hiMM[1]) / 2, ext.loMM[2]]);
+      const b = buildAssemblyMeshes(parts, parts.map((_, k) => k), map);
+      const c = b.g.getAttribute('color').array; for (let k = 0; k < c.length; k += 3) { c[k] = WOOD.r; c[k + 1] = WOOD.g; c[k + 2] = WOOD.b; }
+      const ec = b.eg.getAttribute('color').array; for (let k = 0; k < ec.length; k += 3) { ec[k] = EDGE.r; ec[k + 1] = EDGE.g; ec[k + 2] = EDGE.b; }
+      const m = new THREE.Mesh(b.g, thumbMeshMat);
+      const e = new THREE.LineSegments(b.eg, thumbEdgeMat);
+      thumbScene.add(m); thumbScene.add(e);
+      const L = Math.max(...ext.size) / 1000, H = ext.size[2] / 1000;
+      thumbCam.position.set(L * 1.45, H * 0.5 + L * 1.05, L * 1.75); thumbCam.lookAt(0, H * 0.42, 0);
+      thumbR.render(thumbScene, thumbCam); thumbCache.set(key, thumbR.domElement.toDataURL('image/png'));
+      thumbScene.remove(m); thumbScene.remove(e); b.g.dispose(); b.eg.dispose();
+    }
+    if (img.isConnected) img.src = thumbCache.get(key);
+    if (thumbQueue.length) setTimeout(drainThumbs, 30);
+  }
+
+  function galleryItem(kind, id, owner, code, name, spec, parts, thumbKey, title) {
+    const btn = document.createElement('button');
+    btn.className = 'gallery-item'; btn.dataset.kind = kind; btn.dataset.id = id; if (owner) btn.dataset.owner = owner;
+    if (title) btn.title = title;
+    btn.innerHTML = `<div class="gallery-thumb"><img alt=""></div><div class="gallery-meta"><div class="gallery-code">${esc(code)}</div><div class="gallery-name">${esc(name)}</div><div class="gallery-spec">${esc(spec)}</div></div>`;
+    btn.querySelector('img').alt = name;
+    btn.addEventListener('click', () => { if (state.mode === 'gallery') selectForm(kind === 'builtin' ? { kind, id } : { kind, id, owner }); });
+    thumbFor(thumbKey, parts, btn.querySelector('img'));
+    return btn;
+  }
+  function galleryShindo(F) {
+    if (F.settle && F.settle.grade === 3) return T('自重で崩れる恐れ', 'may fail under own weight');
+    let worst = 5;
+    for (const r of ['std']) {
+      if (!F.free || !F.free[r]) return null;
+      const rs = LEVELS.map(L => F.free[r][L.I.toFixed(2)]); if (rs.some(x => !x)) return null;
+      const ff = rs.findIndex(x => x.grade === 3); worst = Math.min(worst, ff < 0 ? 5 : ff);
+    }
+    return worst === 5 ? T('震度7でも倒れない', 'stands up to JMA 7') : worst === 0 ? T('震度5弱で倒れる恐れ', 'at risk at JMA 5 Lower') : T(`震度${LEVELS[worst - 1].label}まで倒れない`, `stands up to JMA ${LEVELS[worst - 1].label}`);
+  }
+  function buildGallery() {
+    galleryList.innerHTML = '';
+    const saved = Store.list();
+    const h1 = document.createElement('div'); h1.className = 'gallery-section';
+    h1.textContent = T(`みんなの形（${saved.length}）` + (Store.mode() === 'db' ? ' · 共有' : ' · このブラウザ'), `Forms (${saved.length})` + (Store.mode() === 'db' ? ' · shared' : ' · this browser'));
+    galleryList.appendChild(h1);
+    const note = document.createElement('div'); note.className = 'gallery-empty';
+    note.textContent = saved.length ? T('どの形も、誰でも名前の変更・形の編集・複製・削除ができます。新しい形は「つくる」から追加します。', 'Anyone can rename, edit, duplicate or delete any form. Add new forms from Build.')
+      : T('まだ形がありません。「つくる」で形をつくって保存すると、ここに並びます。', 'No forms yet. Forms you make and save in Build appear here.');
+    galleryList.appendChild(note);
+    const TD = window.FH_DYN && window.FH_DYN[panelKey()];
+    saved.forEach(f => {
+      const d = f.data, n = d.parts ? d.parts.length : 0, pk = presetKey({ kind: 'saved', id: f.id, owner: f.owner });
+      let spec = T(`${n} 枚`, `${n} panels`) + (d.bodies && d.bodies.length > 1 ? T(` · ${d.bodies.length}個の塊`, ` · ${d.bodies.length} shells`) : '');
+      const ms = pk && TD && TD[pk] ? galleryShindo(TD[pk]) : null; if (ms) spec += ` · ${ms}`;
+      galleryList.appendChild(galleryItem('saved', f.id, f.owner, Store.author(f), formTitle(f), spec, d.parts || [], 'saved:' + f.owner + '/' + f.id + '@' + d.updatedAt, ms ? T('耐震の目安＝標準の揺れで、倒れずに耐えた最大の震度（地面に置いただけ・摩擦0.40）', 'Seismic rating = the highest JMA intensity survived in the standard ground motion (resting on the ground, friction 0.40)') : ''));
+    });
+    if (!TD && (D.dynPrecomputed || []).includes(panelKey())) loadDyn(panelKey()).then(t => { if (t && state.mode === 'gallery') { buildGallery(); updateUI(); } });
+    leftPanelBadge.textContent = state.mode === 'gallery' ? `${saved.length} FORMS` : leftPanelBadge.textContent;
+    markActive();
+  }
+
+  // ------------------------------------------------------------------ export / import & actions on the shown form
+  function downloadBlob(filename, content, mime) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function exportJSON() {
+    if (!current || !current.parts) return;
+    const f = current.sel ? Store.get(current.sel.owner, current.sel.id) : null;
+    const bodies = f && f.data && f.data.bodies ? f.data.bodies
+      : (state.mode === 'create' && custom.bodies.length ? custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true }))
+        : FH.partsToBodies(current.parts).map(b => ({ cubes: b.cubes, off: b.off, locked: true })));
+    const payload = { format: 'fithouse-v1', name: current.title || 'fithouse', panel: [state.panel.a, state.panel.t], parts: current.parts, bodies };
+    const safeName = (current.title || 'fithouse').replace(/[\\/:*?"<>|]/g, '_');
+    downloadBlob(safeName + '.json', JSON.stringify(payload, null, 2), 'application/json');
+  }
+  function exportOBJ() {
+    if (!A || !A.basePos) return;
+    const pos = A.basePos, lines = ['# FitHouse panels (units: mm)'];
+    let vOff = 1;
+    A.order.forEach((pi, n) => {
+      lines.push(`g panel_${n + 1}`);
+      for (let k = 0; k < NV; k++) {
+        const i = 3 * (n * NV + k);
+        lines.push(`v ${(pos[i] * 1000).toFixed(2)} ${(-pos[i + 2] * 1000).toFixed(2)} ${(pos[i + 1] * 1000).toFixed(2)}`);
+      }
+      for (let k = 0; k < NV; k += 3) lines.push(`f ${vOff + k} ${vOff + k + 1} ${vOff + k + 2}`);
+      vOff += NV;
+    });
+    const safeName = (current.title || 'fithouse').replace(/[\\/:*?"<>|]/g, '_');
+    downloadBlob(safeName + '.obj', lines.join('\n'), 'text/plain');
+  }
+  function exportSTL() {
+    if (!A || !A.basePos) return;
+    const pos = A.basePos, lines = ['solid fithouse'];
+    for (let i = 0; i < pos.length; i += 9) {
+      const ax = pos[i] * 1000, ay = -pos[i + 2] * 1000, az = pos[i + 1] * 1000;
+      const bx = pos[i + 3] * 1000, by = -pos[i + 5] * 1000, bz = pos[i + 4] * 1000;
+      const cx = pos[i + 6] * 1000, cy = -pos[i + 8] * 1000, cz = pos[i + 7] * 1000;
+      const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      lines.push(`facet normal ${nx.toFixed(6)} ${ny.toFixed(6)} ${nz.toFixed(6)}`, 'outer loop',
+        `vertex ${ax.toFixed(3)} ${ay.toFixed(3)} ${az.toFixed(3)}`,
+        `vertex ${bx.toFixed(3)} ${by.toFixed(3)} ${bz.toFixed(3)}`,
+        `vertex ${cx.toFixed(3)} ${cy.toFixed(3)} ${cz.toFixed(3)}`, 'endloop', 'endfacet');
+    }
+    lines.push('endsolid fithouse');
+    const safeName = (current.title || 'fithouse').replace(/[\\/:*?"<>|]/g, '_');
+    downloadBlob(safeName + '.stl', lines.join('\n'), 'model/stl');
+  }
+  function actionBtn(label, fn, cls, title) { const b = document.createElement('button'); b.className = 'tool-pill' + (cls ? ' ' + cls : ''); b.textContent = label; if (title) b.title = title; b.addEventListener('click', fn); return b; }
+  let confirmDelete = false, confirmDelTimer = null;
+  function resetConfirmDelete() { confirmDelete = false; if (confirmDelTimer) { clearTimeout(confirmDelTimer); confirmDelTimer = null; } }
+  function renderActions() {
+    stageActions.innerHTML = '';
+    if (!current || !current.parts || !current.parts.length) return;
+    if (state.mode === 'gallery') {
+      const sel = state.sel;
+      const delBtn = fn => actionBtn(confirmDelete ? T('もう一度押すと削除', 'Click again to delete') : T('削除', 'Delete'), async () => {
+        if (!confirmDelete) { confirmDelete = true; renderActions(); confirmDelTimer = setTimeout(() => { resetConfirmDelete(); renderActions(); }, 3000); return; }
+        resetConfirmDelete();
+        try { await fn(); selectForm(firstForm()); } catch (e) { verdictText.textContent = T('削除できませんでした：', 'Could not delete: ') + (e && e.code === 'invalid_argument' || e && e.code === 'permission_denied' ? T('このページを編集できる権限がありません（閲覧のみの共有）。', 'you only have view access to this page.') : (e.message || e)); }
+      }, 'danger');
+      const f = sel && Store.get(sel.owner, sel.id);
+      if (f) {
+        stageActions.appendChild(actionBtn(T('名前を変更', 'Rename'), showRename));
+        stageActions.appendChild(actionBtn(T('形を編集', 'Edit form'), () => openEditor({ name: formTitle(f), parts: f.data.parts, bodies: f.data.bodies, id: f.id, owner: f.owner })));
+        stageActions.appendChild(actionBtn(T('複製', 'Duplicate'), () => openEditor({ name: formTitle(f) + T(' のコピー', ' (copy)'), parts: f.data.parts, bodies: f.data.bodies, id: null })));
+        stageActions.appendChild(delBtn(() => Store.remove(f)));
+      }
+    }
+    if (state.mode === 'gallery' || custom.tiled) {
+      stageActions.appendChild(actionBtn('JSON', exportJSON, null, T('JSON形式で保存', 'Export as JSON')));
+      stageActions.appendChild(actionBtn('OBJ', exportOBJ, null, T('OBJ形式（3Dメッシュ）で書き出す', 'Export as OBJ mesh')));
+      stageActions.appendChild(actionBtn('STL', exportSTL, null, T('STL形式（3Dプリント・CAD用）で書き出す', 'Export as STL mesh')));
+    }
+  }
+  function showRename() {
+    const f = Store.get(state.sel.owner, state.sel.id); if (!f) return;
+    stageNameInput.value = formTitle(f); stageNameInput.hidden = false; stageFormName.hidden = true; stageNameInput.focus(); stageNameInput.select();
+  }
+  function hideRename() { stageNameInput.hidden = true; stageFormName.hidden = false; }
+  async function commitRename() {
+    if (stageNameInput.hidden) return;
+    const f = Store.get(state.sel.owner, state.sel.id), name = stageNameInput.value.trim();
+    hideRename();
+    if (!f || !name || name === f.data.name || name === formTitle(f)) { updateUI(); return; }
+    try { await Store.save(f.id, Object.assign({}, f.data, { name }), f.owner); current.title = name; } catch (e) { verdictText.textContent = T('保存できませんでした：', 'Could not save: ') + (e.message || e); }
+    updateUI();
+  }
+  stageNameInput.addEventListener('keydown', e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') { hideRename(); updateUI(); } });
+  stageNameInput.addEventListener('blur', commitRename);
+  importFormBtn.addEventListener('click', () => { importFileInput.value = ''; importFileInput.click(); });
+  importFileInput.addEventListener('change', async () => {
+    const file = importFileInput.files && importFileInput.files[0];
+    if (!file) return;
+    try {
+      const obj = JSON.parse(await file.text());
+      if (!obj || !Array.isArray(obj.parts) || !obj.parts.length || !obj.parts.every(p => Array.isArray(p) && p.length >= 10 && p.every(Number.isFinite))) {
+        throw new Error(T('有効なFitHouse JSONデータではありません。', 'Not a valid FitHouse JSON file.'));
+      }
+      const parts = obj.parts.map(p => p.length >= 13 ? p.slice(0, 13) : [...p.slice(0, 10), ...FH.partOff(p)]);
+      const name = String(obj.name || file.name.replace(/\.json$/i, '') || T('読み込んだ形', 'Imported form')).slice(0, 40);
+      const panel = Array.isArray(obj.panel) && obj.panel.length === 2 && Number.isFinite(obj.panel[0]) && Number.isFinite(obj.panel[1]) ? obj.panel : [state.panel.a, state.panel.t];
+      const data = { name, parts, panel };
+      if (Array.isArray(obj.bodies)) data.bodies = obj.bodies;
+      const r = await Store.save(null, data);
+      await selectForm({ kind: 'saved', id: r.id, owner: r.owner });
+    } catch (e) {
+      verdictText.textContent = T('読み込めませんでした：', 'Could not import: ') + (e && e.message || e);
+    }
+  });
+
+  // ------------------------------------------------------------------ create mode (blocks on the lattice, several bodies)
+  const custom = { id: null, owner: null, bodies: [], active: 0, history: [], future: [], pendingNew: false, tiled: null };
+  // block colours by tiling check: blue = panels can close it, red = they cannot, wood = still checking
+  const STATUS_COL = { ok: 0x4f86e8, ng: 0xeb4721, overlap: 0xf2c230, checking: 0xd8b98f, unknown: 0xb9b4bf };
+  const blockMats = {};
+  const blockMat = (status, bi) => {
+    const k = status + bi % 4;
+    if (!blockMats[k]) blockMats[k] = new THREE.MeshStandardMaterial({ color: new THREE.Color(STATUS_COL[status]).multiplyScalar(BODY_TONES[bi % 4]), roughness: 0.75, transparent: true, opacity: 0.9 });
+    return blockMats[k];
+  };
+  const blockEdgeMat = new THREE.LineBasicMaterial({ color: 0x5f5a66, transparent: true, opacity: 0.45 });
+  const activeEdgeMat = new THREE.LineBasicMaterial({ color: 0x171717, transparent: true, opacity: 0.9 });
+  const ghostMat = new THREE.MeshBasicMaterial({ color: 0x171717, transparent: true, opacity: 0.15, depthWrite: false });
+  const k3 = c => c.join(',');
+  let boxGeo = null, boxEdges = null;
+  function blockGeo() {
+    const s = state.panel.a / 1000;
+    if (!boxGeo || boxGeo.userData.s !== s) {
+      if (boxGeo) boxGeo.dispose();
+      if (boxEdges) boxEdges.dispose();
+      boxGeo = new THREE.BoxGeometry(s, s, s); boxGeo.userData.s = s; boxEdges = new THREE.EdgesGeometry(boxGeo);
+    }
+    return boxGeo;
+  }
+  const blockMM = (c, off) => [0, 1, 2].map(k => c[k] * state.panel.a + off[k] * state.panel.t);    // min corner (mm); bodies shift by whole thicknesses
+  function cubeToDisp(c, off) { const m = blockMM(c, off), h = state.panel.a / 2; return [(m[0] + h) / 1000, (m[2] + h) / 1000, -(m[1] + h) / 1000]; }
+
+  function brushCells(anchor, normal) {
+    const B = state.brush === '1' ? [1, 1, 1] : state.brush === 'slab' ? [3, 3, 1] : state.brush === 'bar' ? [0, 1, 2].map(k => k === state.barDir ? 3 : 1) : [3, 3, 3];
+    const start = anchor.slice(), out = [];
+    for (let k = 0; k < 3; k++) {
+      if (normal && normal[k] !== 0) { if (normal[k] < 0) start[k] -= B[k] - 1; }
+      else if (B[k] === 3) start[k] = state.snap3 ? Math.floor(start[k] / 3) * 3 : start[k] - 1;   // centred on the hovered cell (1-cell steps), or snapped to the 3-cell grid
+    }
+    for (let x = 0; x < B[0]; x++) for (let y = 0; y < B[1]; y++) for (let z = 0; z < B[2]; z++) out.push([start[0] + x, start[1] + y, start[2] + z]);
+    return out;
+  }
+  function renderBlocks() {
+    if (blockGroup) assemblyGroup.remove(blockGroup);
+    blockGroup = new THREE.Group(); const geo = blockGeo();
+    custom.bodies.forEach((b, bi) => {
+      for (const s of b.cubes) {
+        const c = s.split(',').map(Number);
+        const m = new THREE.Mesh(geo, blockMat(bodyStatus(b).status, bi)); m.position.set(...cubeToDisp(c, b.off)); m.castShadow = true; m.receiveShadow = true; m.userData = { body: bi, cell: c };
+        m.add(new THREE.LineSegments(boxEdges, bi === custom.active && custom.bodies.length > 1 ? activeEdgeMat : blockEdgeMat));
+        blockGroup.add(m);
+      }
+    });
+    assemblyGroup.add(blockGroup);
+    if (state.sectionCut) applySection();
+  }
+
+  // ---- automatic tiling check (runs after every edit, in the background worker)
+  const checkCache = new Map();     // cubesKey -> {status, reason, parts}
+  const cubesKey = b => [...b.cubes].sort().join(';');
+  function bodyStatus(b) {
+    const c = checkCache.get(cubesKey(b));
+    if (c && c.relaxPending) return { status: 'checking' };
+    if (b.base) return c && c.status === 'overlap' ? c : { status: 'ok' };
+    return c || { status: 'checking' };
+  }
+  let checkTimer = null, checkRunning = false, checkSeq = 0;
+  // cache entries: exact layout -> 'ok'; none -> 'ng' + relaxPending, then the layout with the fewest overlapping
+  // corner cubes -> 'overlap' (yellow), or 'ng' if even that fails
+  const exactEntry = r => r.ok ? { status: 'ok', parts: r.parts } : r.reason === 'timeout' ? { status: 'unknown', reason: 'timeout' } : r.reason === 'infeasible' ? { status: 'ng', reason: 'infeasible', relaxPending: true } : { status: 'ng', reason: r.reason };
+  const relaxEntry = r => r.ok ? { status: 'overlap', parts: r.parts, overlaps: r.overlaps } : r.reason === 'timeout' ? { status: 'unknown', reason: 'timeout' } : { status: 'ng', reason: 'infeasible' };
+  const keyCubes = key => key.split(';').map(s => s.split(',').map(Number));
+  function scheduleCheck() { clearTimeout(checkTimer); checkTimer = setTimeout(runCheck, 250); }
+  async function runCheck() {
+    if (state.mode !== 'create') return;
+    const seq = ++checkSeq;
+    if (checkRunning) { tilePool.cancel(); checkRunning = false; }
+    for (const b of custom.bodies) {
+      if (b.base || !b.cubes.size) continue;
+      const key = cubesKey(b);
+      let c = checkCache.get(key);
+      for (let pass = 0; pass < 2 && (!c || c.relaxPending); pass++) {
+        const cubes = keyCubes(key);
+        if (!c) { const quick = FH.tilingProblem(cubes); if (quick.error) { c = { status: 'ng', reason: quick.error }; checkCache.set(key, c); break; } }
+        checkRunning = true;
+        try {
+          const relax = !!(c && c.relaxPending);
+          const r = await tilePool.call({ type: 'tile', cubes, timeLimit: relax ? 30 : 20, relax });
+          c = relax ? relaxEntry(r) : exactEntry(r);
+        } catch (e) {
+          if (seq !== checkSeq) return;                 // superseded by a newer edit
+          c = { status: 'unknown', reason: 'error', msg: engineError(e) };
+        } finally { if (seq === checkSeq) checkRunning = false; }
+        checkCache.set(key, c);
+        if (seq !== checkSeq) return;
+        if (!custom.tiled) { renderBlocks(); refreshCreateStatus(); }
+      }
+      if (seq !== checkSeq) return;
+      if ((c.status === 'ok' || c.status === 'overlap') && cubesKey(b) === key) b.base = c.parts;
+      if (!custom.tiled) { renderBlocks(); refreshCreateStatus(); }
+    }
+    if (seq === checkSeq && !custom.tiled) { renderBlocks(); refreshCreateStatus(); }
+  }
+
+  function snapshotBodies() { return custom.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base })); }
+  function pushHistory() { custom.history.push({ bodies: snapshotBodies(), active: custom.active }); if (custom.history.length > 100) custom.history.shift(); custom.future = []; updateHistoryBtns(); }
+  function restoreSnap(h) { custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base })); custom.active = h.active; customChanged(); }
+  function undo() { if (!custom.history.length) return; custom.future.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.history.pop()); updateHistoryBtns(); }
+  function redo() { if (!custom.future || !custom.future.length) return; custom.history.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.future.pop()); updateHistoryBtns(); }
+  function updateHistoryBtns() { const u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn'); if (u) u.disabled = !custom.history.length; if (r) r.disabled = !(custom.future && custom.future.length); }
+
+  function surfaceCount(b) { return FH.surfaceOf([...b.cubes].map(s => s.split(',').map(Number))).size; }
+  function updateTileBtn() {
+    const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
+    const busy = tileBusy;
+    tileBtn.classList.remove('ready', 'done');
+    if (busy) return;
+    if (custom.tiled) { tileBtn.classList.add('done'); tileBtnText.textContent = T('割り付け済み', 'Panels laid out'); tileBtn.title = T('形をクリックするとブロック表示に戻ります', 'Click the form to go back to blocks'); tileBtn.disabled = true; return; }
+    tileBtn.disabled = !st.length;
+    if (!st.length) tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels');
+    else if (st.some(x => x.status === 'ng')) tileBtnText.textContent = T('パネルを割り付ける（赤い塊は組めません）', 'Lay out panels (red shells cannot be built)');
+    else if (st.some(x => x.status === 'checking')) tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels');
+    else { tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels'); tileBtn.classList.add('ready'); }
+  }
+  function refreshCreateStatus(msg) {
+    updateTileBtn();
+    if (msg) { createStatus.textContent = msg; return; }
+    const nb = custom.bodies.filter(b => b.cubes.size).length;
+    if (!nb) { createStatus.textContent = T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.'); return; }
+    if (custom.tiled) { const nO = A && A.overlapCells ? A.overlapCells.length : 0; createStatus.textContent = (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away. `) : '') + T(`割り付け完了：パネル ${custom.tiled.length} 枚` + (nb > 1 ? `（${nb}個の塊）` : '') + '。閉じた殻には必ず小さな欠けが2か所できます。形をクリックするとブロック表示に戻り、形を直せます（割り付けはやり直しになります）。',
+      `Layout complete: ${custom.tiled.length} panels` + (nb > 1 ? ` in ${nb} shells` : '') + '. Every closed shell always has two small notches at its corners. Click the form to go back to blocks and edit it (the layout will be redone).'); return; }
+    let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
+    const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
+    const nOk = st.filter(x => x.status === 'ok').length, ng = st.filter(x => x.status === 'ng'), nChk = st.filter(x => x.status === 'checking').length;
+    const errItem = st.find(x => x.status === 'unknown' && x.reason === 'error');
+    const ovs = st.filter(x => x.status === 'overlap'), nOv = ovs.reduce((s, x) => s + (x.overlaps ? x.overlaps.length : 0), 0);
+    let head;
+    if (nChk) head = T('確認中…（組めるかどうかを自動で調べています）', 'Checking… (testing automatically whether panels can close it)');
+    else if (ng.length) head = T((nb > 1 ? `赤い塊（${ng.length}/${nb}）は` : '赤のため、') + 'パネルで組めません：', (nb > 1 ? `Red shells (${ng.length} of ${nb}) ` : 'Red: this form ') + 'cannot be built from the panels. ') + reason(ng[0].reason);
+    else if (errItem) head = T('割り付けの確認でエラーが起きました：', 'Layout check error: ') + (errItem.msg || reason('error'));
+    else if (nOk === nb) head = T('青：この形はパネルで組めます。「パネルを割り付ける」で並べ方を表示します。', 'Blue: the panels can build this form. Press “Lay out panels” to see how.');
+    else if (nOk + ovs.length === nb) head = T(`黄：1つの殻として組めますが、どの並べ方でも、パネルの角（${state.panel.t}mm角）が${nOv}か所で重なります。「パネルを割り付ける」で、重なる所を光らせて表示します。`,
+      `Yellow: it closes as one shell, but in every layout panel corners (${state.panel.t} mm cubes) overlap in ${nOv} place${nOv > 1 ? 's' : ''}. Press “Lay out panels” to see them highlighted.`);
+    else head = T('一部の塊は、時間内に組めるかどうか判定できませんでした（灰色）。「パネルを割り付ける」でもう一度試せます。', 'For some shells the check ran out of time (grey). Press “Lay out panels” to try again.');
+    createStatus.textContent = head + T(` 表面 ${F} マス・パネル約 ${Math.round(F / 3)} 枚` + (nb > 1 ? `・${nb}個の塊` : '') + '。' + (custom.pendingNew ? ' 次にクリックした場所から、別の塊を積み始めます。' : ''),
+      ` Surface ${F} cells, about ${Math.round(F / 3)} panels` + (nb > 1 ? `, ${nb} shells` : '') + '.' + (custom.pendingNew ? ' Your next click starts a separate shell.' : ''));
+  }
+  function customChanged(keepTiles) {
+    if (!keepTiles) custom.tiled = null; stopBatch();
+    clearAssembly(); renderBlocks(); blockGroup.visible = !custom.tiled; state.buildStep = 0;
+    current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null, provider: null };
+    updateSaveBtn(); refreshCreateStatus(); updateUI(); scheduleCheck();
+  }
+
+  function pickBlock(e) {
+    const rect = canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const targets = (blockGroup && blockGroup.visible ? blockGroup.children : []).concat([planeGround]);
+    let hits = raycaster.intersectObjects(targets, false);
+    if (state.sectionCut) hits = hits.filter(h => clipPlane.distanceToPoint(h.point) >= -1e-4);
+    if (!hits.length) return null;
+    const h = hits[0];
+    if (h.object === planeGround) {
+      const bi = custom.pendingNew || !custom.bodies.length ? -1 : custom.active;
+      const off = bi >= 0 ? custom.bodies[bi].off : [0, 0, 0];
+      const px = h.point.x - groupShift[0], pz = h.point.z - groupShift[1];
+      const x = Math.floor((px * 1000 - off[0] * state.panel.t) / state.panel.a), y = Math.floor((-pz * 1000 - off[1] * state.panel.t) / state.panel.a);
+      return { body: bi, add: [x, y, 0], normal: [0, 0, 1], remove: null };
+    }
+    const { body, cell } = h.object.userData, n = h.face.normal;
+    const dn = [Math.round(n.x), Math.round(-n.z), Math.round(n.y)];
+    return { body: custom.pendingNew ? -1 : body, hitBody: body, add: [cell[0] + dn[0], cell[1] + dn[1], cell[2] + dn[2]], normal: dn, remove: cell };
+  }
+  // hover preview: the ghost lights blue/red according to whether the shape AFTER placing could be panelled
+  const ghostMats = { ok: new THREE.MeshBasicMaterial({ color: 0x4f86e8, transparent: true, opacity: 0.45, depthWrite: false }),
+    ng: new THREE.MeshBasicMaterial({ color: 0xeb4721, transparent: true, opacity: 0.45, depthWrite: false }),
+    remove: new THREE.MeshBasicMaterial({ color: 0xeb4721, transparent: true, opacity: 0.55, depthWrite: false }),
+    overlap: new THREE.MeshBasicMaterial({ color: 0xf2c230, transparent: true, opacity: 0.5, depthWrite: false }),
+    checking: ghostMat, unknown: ghostMat };
+  // the shape after the click: blue = exact layout, yellow = one shell only with overlapping corners, red = impossible
+  let hoverCtx = null;
+  function hoverPlan(pk) {
+    const cells = brushCells(pk.add, pk.normal).filter(c => c[2] >= 0);
+    const after = new Set(pk.body >= 0 ? custom.bodies[pk.body].cubes : []); cells.forEach(c => after.add(k3(c)));
+    return { cells, after: hoverStatus(after) };
+  }
+  function planStatus(plan) {
+    const c = checkCache.get(plan.after.key);
+    return !c || c.relaxPending ? 'checking' : c.status;
+  }
+  function pumpHover(plan) {
+    if (hoverCtx !== plan) return;
+    const st = planStatus(plan);
+    if (ghostMesh) { const m = ghostMats[st] || ghostMat; ghostMesh.children.forEach(c => { c.material = m; }); }
+    if (st !== 'checking') return;
+    const c = checkCache.get(plan.after.key);
+    requestHover(plan.after.key, keyCubes(plan.after.key), () => pumpHover(plan), !!(c && c.relaxPending));
+  }
+  const hoverPool = makeWorkerPool();
+  let hoverTimer = null, hoverBusy = false, altHeld = false, lastHoverEv = null;
+  function hoverStatus(cubesSet) {
+    const key = [...cubesSet].sort().join(';');
+    const c = checkCache.get(key); if (c) return { key, status: c.status };
+    const quick = FH.tilingProblem(keyCubes(key));
+    if (quick.error) { checkCache.set(key, { status: 'ng', reason: quick.error }); return { key, status: 'ng' }; }
+    return { key, status: 'checking' };
+  }
+  function requestHover(key, cubes, done, relax) {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(async () => {
+      if (hoverBusy) hoverPool.cancel();
+      hoverBusy = true;
+      try {
+        const r = await hoverPool.call({ type: 'tile', cubes, timeLimit: relax ? 15 : 10, relax: !!relax });
+        checkCache.set(key, relax ? relaxEntry(r) : exactEntry(r));
+        if (done) done();
+      } catch (e) { /* cancelled by a newer hover */ }
+      finally { hoverBusy = false; }
+    }, 90);
+  }
+  function updateGhost(e) {
+    if (state.mode !== 'create' || custom.tiled) { if (ghostMesh) ghostMesh.visible = false; return; }
+    const pk = pickBlock(e);
+    if (!ghostMesh) { ghostMesh = new THREE.Group(); assemblyGroup.add(ghostMesh); }
+    ghostMesh.clear(); if (!pk) return;
+    if (altHeld || e.altKey) {
+      if (!pk.remove) return;
+      const b = custom.bodies[pk.hitBody], off = b.off;
+      const remCells = brushCells(pk.remove, pk.normal.map(x => -x)).filter(c => b.cubes.has(k3(c)));
+      if (!remCells.length) return;
+      for (const c of remCells) { const m = new THREE.Mesh(blockGeo(), ghostMats.remove); m.position.set(...cubeToDisp(c, off)); ghostMesh.add(m); }
+      ghostMesh.visible = true;
+      return;
+    }
+    const off = pk.body >= 0 ? custom.bodies[pk.body].off : pk.hitBody != null ? custom.bodies[pk.hitBody].off : [0, 0, 0];
+    const plan = hoverPlan(pk), sameSpot = hoverCtx && hoverCtx.after.key === plan.after.key;
+    if (!sameSpot) hoverCtx = plan;
+    const mat = ghostMats[planStatus(hoverCtx)];
+    for (const c of plan.cells) { const m = new THREE.Mesh(blockGeo(), mat); m.position.set(...cubeToDisp(c, off)); ghostMesh.add(m); }
+    ghostMesh.visible = true;
+    if (!sameSpot) pumpHover(hoverCtx);
+  }
+  function placeAt(e, remove) {
+    if (custom.tiled) {
+      if (remove || !A || !A.mesh) return;
+      const rect = canvas.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      if (!raycaster.intersectObject(A.mesh, false).length) return;
+      custom.tiled = null; customChanged(); refreshCreateStatus(T('ブロック表示に戻しました。形を直したら、もう一度「パネルを割り付ける」を押してください（変えていない塊はそのまま使います）。', 'Back to blocks. After editing, press “Lay out panels” again (shells you did not change are reused).')); return;
+    }
+    const pk = pickBlock(e); if (!pk) return;
+    if (remove) {
+      if (!pk.remove) return;
+      const b = custom.bodies[pk.hitBody];
+      const toDel = brushCells(pk.remove, pk.normal.map(x => -x)).filter(c => b.cubes.has(k3(c)));
+      if (!toDel.length) return;
+      pushHistory();
+      for (const c of toDel) b.cubes.delete(k3(c));
+      b.base = null; custom.active = pk.hitBody;
+    } else {
+      const cells = brushCells(pk.add, pk.normal).filter(c => c[2] >= 0);
+      if (!cells.length) return;
+      if (pk.body >= 0 && cells.every(c => custom.bodies[pk.body].cubes.has(k3(c)))) return;
+      pushHistory();
+      let bi = pk.body;
+      if (bi < 0) {
+        const off = pk.hitBody != null ? custom.bodies[pk.hitBody].off.slice() : [0, 0, 0];
+        custom.bodies.push({ cubes: new Set(), off, locked: false, base: null }); bi = custom.bodies.length - 1; custom.pendingNew = false;
+      }
+      const b = custom.bodies[bi];
+      for (const c of cells) b.cubes.add(k3(c));
+      b.base = null; custom.active = bi;
+    }
+    custom.bodies = custom.bodies.filter(b => b.cubes.size); if (custom.active >= custom.bodies.length) custom.active = Math.max(0, custom.bodies.length - 1);
+    customChanged();
+  }
+
+  const reason = k => (T(REASONS, REASONS_EN)[k] || k);
+  const REASONS_EN = {
+    nonmanifold: 'Some blocks touch only along an edge or at a corner. Make them meet face to face (use “+ Start a separate shell” if you want them to be separate shells).',
+    disconnected: 'The blocks form separate disconnected pieces. Connect them face to face, or use “+ Start a separate shell” to build them as separate shells.',
+    area: 'A shell has a surface area that is not a multiple of 3 cells. Add or remove blocks (3×3×3 blocks make this easier).',
+    infeasible: 'No layout of these panels can close this shape as one shell, even allowing panel corners to overlap (every possible layout is searched).',
+    timeout: 'The layout search did not finish in time. Try a smaller form or try again.',
+    error: 'The layout search hit an error.',
+  };
+  const REASONS = {
+    nonmanifold: 'ブロックどうしが「辺」や「点」だけで接している所があります。面どうしで接するように直してください（別々の塊にしたい場合は「＋ 別の塊として積む」を使ってください）。',
+    disconnected: 'ブロックが複数の離れた塊に分かれています。面どうしでつなげるか、「＋ 別の塊として積む」で別々の塊にしてください。',
+    area: '表面のマス数が3の倍数ではない塊があります。ブロックを足すか減らしてください（3×3×3マスのブロックを使うと揃いやすくなります）。',
+    infeasible: 'この形は、パネルの角の重なりを許しても、1つの閉じた殻としては組めません（考えられる並べ方をすべて調べています）。',
+    timeout: '割り付けの計算が時間内に終わりませんでした。形を小さくするか、もう一度試してください。',
+    error: '割り付けの計算でエラーが起きました。',
+  };
+  let tileBusy = false;
+  async function runTiling() {
+    const bodies = custom.bodies.filter(b => b.cubes.size); if (!bodies.length) return;
+    tileBtn.disabled = true; tileBusy = true; tileBtnText.textContent = T('割り付け中…', 'Laying out…'); refreshCreateStatus(T('パネルの並べ方を探しています…', 'Searching for a panel layout…'));
+    const stamp = JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()));
+    try {
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i]; if (b.base) continue;
+        const cached = checkCache.get(cubesKey(b));
+        if (cached && cached.status === 'overlap') { b.base = cached.parts; continue; }
+        if (cached && cached.status === 'ng' && !cached.relaxPending) { refreshCreateStatus(T((bodies.length > 1 ? `${i + 1}個目の塊を` : '') + '割り付けできませんでした：', 'Could not lay out ' + (bodies.length > 1 ? `shell ${i + 1}: ` : 'the panels: ')) + reason(cached.reason)); return; }
+        if (checkRunning) { tilePool.cancel(); checkRunning = false; checkSeq++; }
+        refreshCreateStatus(T(`パネルの並べ方を探しています…（${i + 1}/${bodies.length}個目の塊）`, `Searching for a panel layout… (shell ${i + 1} of ${bodies.length})`));
+        const cubes = [...b.cubes].map(s => s.split(',').map(Number));
+        let r = cached && cached.relaxPending ? { ok: false, reason: 'infeasible' } : await tilePool.call({ type: 'tile', cubes, timeLimit: 40 });
+        if (stamp !== JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()))) return;
+        let entry = exactEntry(r);
+        if (entry.relaxPending) {
+          refreshCreateStatus(T('隙間なくは組めないため、パネルの重なりが最も少ない並べ方を探しています…', 'No exact layout exists; searching for the layout with the fewest overlaps…'));
+          r = await tilePool.call({ type: 'tile', cubes, timeLimit: 60, relax: true });
+          if (stamp !== JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()))) return;
+          entry = relaxEntry(r);
+        }
+        checkCache.set(cubesKey(b), entry);
+        if (!r.ok) { refreshCreateStatus(T((bodies.length > 1 ? `${i + 1}個目の塊を` : '') + '割り付けできませんでした：', 'Could not lay out ' + (bodies.length > 1 ? `shell ${i + 1}: ` : 'the panels: ')) + reason(r.reason)); custom.active = custom.bodies.indexOf(b); renderBlocks(); return; }
+        b.base = r.parts;
+      }
+      const res = FH.resolveOffsets(bodies.map(b => ({ parts: b.base, off: b.off })), bodies.map(b => b.locked));
+      if (!res.ok) { refreshCreateStatus(T('塊どうしが重なってしまい、ずらしても解消できませんでした。塊の位置を少し離してください。', 'The shells overlap and shifting them did not fix it. Move them a little further apart.')); return; }
+      bodies.forEach((b, i) => { b.off = res.offs[i]; });
+      const parts = [];
+      bodies.forEach((b, bi) => b.base.forEach(p => parts.push([...p.slice(0, 6), p[6] + b.off[0], p[7] + b.off[1], p[8] + b.off[2], bi, b.off[0], b.off[1], b.off[2]])));
+      // overlaps between different shells are refused; overlapping corners inside one shell are shown instead
+      const ov = FH.realOverlap(parts, metric) - bodies.reduce((s, b, bi) => s + FH.realOverlap(parts.filter(p => p[9] === bi), metric), 0);
+      if (ov > 1) { refreshCreateStatus(T(`塊どうしのパネルが実寸で重なってしまいます（約${(ov / 1e6).toFixed(3)}リットル）。塊の位置を少し離してください。`, `Panels of different shells overlap at full size (about ${(ov / 1e6).toFixed(3)} litres). Move the shells a little further apart.`)); return; }
+      custom.tiled = parts; custom.bodies = bodies;
+      current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null };
+      showParts(parts, { keepOrigin: true, keepCamera: true });
+      current.provider = makeProvider(liveProvider(partsSig(parts), parts), null);
+      blockGroup.visible = false; renderBlocks(); blockGroup.visible = false;
+      refreshCreateStatus(); updateUI();
+    } catch (err) { refreshCreateStatus(T('割り付けを実行できませんでした：', 'Could not run the layout: ') + engineError(err)); }
+    finally { tileBtn.disabled = false; tileBusy = false; tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels'); updateTileBtn(); }
+  }
+
+  function seedOverlapCache(b) {
+    if (!b || !b.base || !b.cubes.size) return;
+    const key = cubesKey(b);
+    if (checkCache.has(key)) return;
+    const own = new Map(), ov = [];
+    b.base.forEach((p, pi) => {
+      for (const c of FH.partCells(p)) {
+        const k = c.join(','), q = own.get(k);
+        if (q === undefined) own.set(k, pi);
+        else if (q !== pi && q !== -1) { ov.push(c); own.set(k, -1); }
+      }
+    });
+    if (ov.length) checkCache.set(key, { status: 'overlap', parts: b.base, overlaps: ov });
+  }
+  function openEditor(src) {
+    // src: {name, parts, bodies?, id}
+    custom.id = src.id; custom.owner = src.owner || null; custom.name = src.name || ''; custom.history = []; custom.future = []; custom.pendingNew = false; custom.active = 0;
+    if (src.bodies && src.bodies.length) {
+      custom.bodies = src.bodies.map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off.slice(), locked: b.locked !== false, base: null }));
+      if (src.parts) { const pb = FH.partsToBodies(src.parts); if (pb.length === custom.bodies.length) pb.forEach((b, i) => { custom.bodies[i].base = b.parts; custom.bodies[i].off = b.off; }); }
+    } else if (src.parts) {
+      custom.bodies = FH.partsToBodies(src.parts).map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off, locked: true, base: b.parts }));
+    } else custom.bodies = [];
+    custom.bodies.forEach(seedOverlapCache);
+    custom.tiled = src.parts && custom.bodies.every(b => b.base) ? src.parts.slice() : null;
+    enterCreate(true); updateHistoryBtns();
+  }
+
+  let groupShift = [0, 0];
+  function centerCreateGroup() {
+    if (custom.bodies.length) {
+      const all = custom.bodies.flatMap(b => [...b.cubes].map(s => cubeToDisp(s.split(',').map(Number), b.off)));
+      const cx = all.reduce((s, p) => s + p[0], 0) / all.length, cz = all.reduce((s, p) => s + p[2], 0) / all.length;
+      assemblyGroup.position.set(-cx, 0, -cz); groupShift = [-cx, -cz];
+    } else { assemblyGroup.position.set(0, 0, 0); groupShift = [0, 0]; }
+  }
+  function enterCreate(fromEditor) {
+    state.mode = 'create'; stopShake(); stopBuildPlay(); hideRename(); resetConfirmDelete();
+    modeCreateBtn.classList.add('active'); modeCreateBtn.setAttribute('aria-selected', 'true');
+    modeGalleryBtn.classList.remove('active'); modeGalleryBtn.setAttribute('aria-selected', 'false');
+    galleryList.style.display = 'none'; createPanelBody.classList.add('visible'); stageWrap.classList.add('create-active');
+    importFormBtn.hidden = true;
+    leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.textContent = T(`${state.panel.a}mm 格子`, `${state.panel.a} mm grid`);
+    stageHint.textContent = T('クリックで積む · 右クリック／Alt＋クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click / Alt+click to remove · drag to orbit · Shift+drag to pan');
+    if (!fromEditor && !custom.bodies.length && !custom.history.length) {
+      custom.bodies = [{ cubes: new Set(brushCells([0, 0, 0], [0, 0, 1]).map(k3)), off: [0, 0, 0], locked: false, base: null }];
+      custom.name = '';
+    }
+    formNameInput.value = custom.name || ''; updateHistoryBtns();
+    let ext = [4.8, 3.0, 4.8];
+    if (custom.bodies.length) {
+      const all = custom.bodies.flatMap(b => [...b.cubes].map(s => s.split(',').map(Number)));
+      const lo = [0, 1, 2].map(k => Math.min(...all.map(c => c[k]))), hi = [0, 1, 2].map(k => Math.max(...all.map(c => c[k])) + 1);
+      ext = [(hi[0] - lo[0]) * state.panel.a / 1000, (hi[2]) * state.panel.a / 1000, (hi[1] - lo[1]) * state.panel.a / 1000];
+    }
+    frame(ext);
+    centerCreateGroup();
+    const tiled = custom.tiled;
+    customChanged(true);
+    if (tiled) {
+      current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null };
+      showParts(tiled, { keepOrigin: true, keepCamera: true });
+      current.provider = makeProvider(liveProvider(partsSig(tiled), tiled), null);
+      blockGroup.visible = false; refreshCreateStatus(); updateUI();
+    }
+    updateSaveBtn(); updateBrushLabels();
+  }
+  function enterGallery() {
+    state.mode = 'gallery'; stopShake(); stopBuildPlay(); resetConfirmDelete();
+    modeGalleryBtn.classList.add('active'); modeGalleryBtn.setAttribute('aria-selected', 'true');
+    modeCreateBtn.classList.remove('active'); modeCreateBtn.setAttribute('aria-selected', 'false');
+    galleryList.style.display = 'flex'; createPanelBody.classList.remove('visible'); stageWrap.classList.remove('create-active');
+    importFormBtn.hidden = false;
+    leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery');
+    stageHint.textContent = T('ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大', 'Drag to orbit · Shift+drag to pan · scroll to zoom');
+    if (blockGroup) { assemblyGroup.remove(blockGroup); blockGroup = null; }
+    if (ghostMesh) ghostMesh.visible = false;
+    assemblyGroup.position.set(0, 0, 0); groupShift = [0, 0];
+    buildGallery(); selectForm(state.sel);
+  }
+
+  function updateBrushLabels() {
+    const a = state.panel.a, m = x => (x / 1000).toFixed(2).replace(/0$/, '') + 'm';
+    $('brushLabel').textContent = T(`積むブロック（1マス＝${Math.round(a)}mm）`, `Block to stack (1 cell = ${Math.round(a)} mm)`);
+    document.querySelector('[data-brush-label="3"]').textContent = T(`3×3×3マス（${m(3 * a)}角）`, `3×3×3 cube (${m(3 * a)})`);
+    document.querySelector('[data-brush-label="slab"]').textContent = T(`3×3×1マスの板（${m(3 * a)}×${m(3 * a)}×${m(a)}）`, `3×3×1 slab (${m(3 * a)}×${m(3 * a)}×${m(a)})`);
+    document.querySelector('[data-brush-label="1"]').textContent = T(`1マス（${m(a)}角）`, `Single cell (${m(a)})`);
+    document.querySelector('[data-brush-label="bar"]').textContent = T(`3×1×1マスの棒（${m(3 * a)}×${m(a)}×${m(a)}）`, `3×1×1 bar (${m(3 * a)}×${m(a)}×${m(a)})`);
+  }
+  function updateSaveBtn() {
+    const ex = custom.id ? Store.get(custom.owner, custom.id) : null;
+    if (!ex) { custom.id = null; custom.owner = null; }
+    saveFormBtn.textContent = custom.id ? T('上書き保存', 'Save changes') : T('保存する', 'Save');
+    saveFormBtn.disabled = !custom.tiled;
+    saveFormBtn.title = custom.tiled ? '' : T('先にパネルを割り付けてください', 'Lay out the panels first');
+  }
+  async function saveCurrent() {
+    if (!custom.tiled) return;
+    const name = formNameInput.value.trim() || T('名前のない形', 'Untitled form');
+    custom.name = name;
+    const data = {
+      name, parts: custom.tiled, panel: [state.panel.a, state.panel.t],
+      bodies: custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true })),
+    };
+    const prev = custom.id ? Store.get(custom.owner, custom.id) : null;
+    if (prev) data.createdAt = prev.data.createdAt;
+    saveFormBtn.disabled = true; saveFormBtn.textContent = T('保存中…', 'Saving…');
+    try {
+      const r = await Store.save(custom.id, data, prev ? custom.owner : null);
+      custom.id = r.id; custom.owner = r.owner; refreshCreateStatus(T(`「${name}」を保存しました。ギャラリーから開けます。`, `Saved “${name}”. Open it from the gallery.`));
+      state.sel = { kind: 'saved', id: r.id, owner: r.owner };
+    } catch (e) {
+      refreshCreateStatus(T('保存できませんでした：', 'Could not save: ') + (e && e.code === 'invalid_argument' ? T('このページで形を保存できる権限がありません（閲覧のみの共有）。', 'you only have view access to this page.') : (e.message || e)));
+    }
+    updateSaveBtn();
+  }
+
+  // ------------------------------------------------------------------ panel size
+  function panelFromInputs() {
+    const L = parseFloat(panelLen.value), t = parseFloat(panelThk.value);
+    const a = Math.round((L - t) / 3 * 10) / 10;
+    return { a, t, L, ok: isFinite(L) && isFinite(t) && t >= 20 && t <= 400 && a > t * 1.2 && L >= 900 && L <= 6000 };
+  }
+  function showPanelInfo() {
+    const p = panelFromInputs();
+    panelShortVal.innerHTML = p.ok ? `${Math.round(p.a + p.t)}<span>mm</span>` : '—';
+    panelGridVal.innerHTML = p.ok ? `${Math.round(p.a)}<span>mm</span>` : '—';
+    const pre = D.precomputed.includes(Math.round(p.a) + '_' + Math.round(p.t)) && Math.round(p.a) === p.a;
+    panelPopBadge.textContent = pre ? T('事前計算あり', 'Precomputed') : T('ブラウザで計算', 'Computed in browser');
+    panelNote.textContent = !p.ok ? T('長辺900〜6000mm・厚み20〜400mmで、格子（＝(長辺−厚み)÷3）が厚みの1.2倍より大きくなるようにしてください。', 'Use long side 900–6000 mm and thickness 20–400 mm, with grid ((long side − thickness) ÷ 3) more than 1.2 × thickness.')
+      : T('短辺は、長辺と厚みから自動で決まります（長辺＝格子×3＋厚み、短辺＝格子＋厚み）。ほぞの間隔も格子に合わせて変わります。', 'The short side follows from the long side and the thickness (long side = 3 × grid + thickness, short side = grid + thickness). The finger-joint spacing scales with the grid.') + (pre ? '' : T(' この寸法ではギャラリーの形もブラウザで計算するため、大きい形は数分かかります。', ' At this size the gallery forms are also computed in the browser, so large forms take a few minutes.'));
+    document.querySelectorAll('[data-panel]').forEach(b => { const [a, t] = b.dataset.panel.split(',').map(Number); b.classList.toggle('active', a === state.panel.a && t === state.panel.t); });
+  }
+  let panelTimer = null;
+  function applyPanel(a, t) {
+    if (a === state.panel.a && t === state.panel.t) return;
+    state.panel = { a, t }; metric = FH.Metric(a, t);
+    const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`;
+    thumbCache.clear(); anaPool.cancel(); liveJob = null; stopQuake(); stopBatch();
+    try { localStorage.setItem('fithouse.panel', JSON.stringify(state.panel)); } catch (e) { /* ignore */ }
+    if (state.mode === 'gallery') { buildGallery(); selectForm(state.sel); }
+    else {
+      leftPanelBadge.textContent = T(`${a}mm 格子`, `${a} mm grid`); updateBrushLabels();
+      centerCreateGroup();
+      const tiled = custom.tiled; customChanged(true);
+      if (tiled) { current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null }; showParts(tiled, { keepOrigin: true, keepCamera: true }); current.provider = makeProvider(liveProvider(partsSig(tiled), tiled), null); blockGroup.visible = false; updateUI(); }
+    }
+    showPanelInfo();
+  }
+  panelBtn.addEventListener('click', () => { const open = panelPop.hidden; panelPop.hidden = !open; panelBtn.setAttribute('aria-expanded', String(open)); panelBtn.classList.toggle('active', open); if (open) { panelLen.value = Math.round((3 * state.panel.a + state.panel.t) * 10) / 10; panelThk.value = state.panel.t; showPanelInfo(); } });
+  document.addEventListener('pointerdown', e => { if (!panelPop.hidden && !panelPop.contains(e.target) && !panelBtn.contains(e.target)) { panelPop.hidden = true; panelBtn.classList.remove('active'); panelBtn.setAttribute('aria-expanded', 'false'); } });
+  [panelLen, panelThk].forEach(inp => inp.addEventListener('input', () => {
+    showPanelInfo(); clearTimeout(panelTimer);
+    panelTimer = setTimeout(() => { const p = panelFromInputs(); if (p.ok) applyPanel(p.a, p.t); }, 500);
+  }));
+  document.querySelectorAll('[data-panel]').forEach(b => b.addEventListener('click', () => {
+    const [a, t] = b.dataset.panel.split(',').map(Number); panelLen.value = 3 * a + t; panelThk.value = t; applyPanel(a, t); showPanelInfo();
+  }));
+
+  // ------------------------------------------------------------------ animation loop
+  function updateCamera() {
+    const x = orbit.radius * Math.sin(orbit.phi) * Math.sin(orbit.theta), y = orbit.targetY + orbit.radius * Math.cos(orbit.phi), z = orbit.radius * Math.sin(orbit.phi) * Math.cos(orbit.theta);
+    const tx = orbit.tx || 0, tz = orbit.tz || 0;
+    camera.position.set(tx + x, y, tz + z); camera.lookAt(tx, orbit.targetY, tz);
+  }
+  function animate() {
+    requestAnimationFrame(animate);
+    tickQuake(performance.now());
+    if (A && A.ovl) {   // overlap markers pulse; hidden while panels move in the earthquake playback
+      const now = performance.now(); A.ovl.visible = !(Q.t && Q.t.length) && state.buildStep >= A.parts.length;
+      A.ovlFill.opacity = 0.72 + 0.25 * (0.5 + 0.5 * Math.sin(now / 320));   // gentle glow
+    }
+    updateCamera(); renderer.render(scene, camera);
+  }
+  function resizeViewport() {
+    const rect = stageWrap.getBoundingClientRect(), w = Math.max(200, Math.floor(rect.width)), h = Math.max(200, Math.floor(rect.height));
+    camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false);
+  }
+
+  // ------------------------------------------------------------------ events
+  let isDragging = false, lastPointer = { x: 0, y: 0 }, pointerDownPos = { x: 0, y: 0 };
+  let panning = false;
+  canvas.addEventListener('pointerdown', e => { if (e.button === 2) return; panning = e.shiftKey || e.button === 1; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => {
+    lastHoverEv = e;
+    if (!isDragging) { updateGhost(e); return; }
+    const dx = e.clientX - lastPointer.x, dy = e.clientY - lastPointer.y; lastPointer = { x: e.clientX, y: e.clientY };
+    if (panning || e.shiftKey) {
+      // move the point the camera looks at, in the screen plane (like CAD software)
+      const k = 2 * orbit.radius * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, canvas.clientHeight);
+      const R = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), U = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      orbit.tx = (orbit.tx || 0) - (R.x * dx - U.x * dy) * k; orbit.tz = (orbit.tz || 0) - (R.z * dx - U.z * dy) * k;
+      orbit.targetY = Math.max(-5, Math.min(30, orbit.targetY - (R.y * dx - U.y * dy) * k));
+    } else { orbit.theta -= dx * 0.008; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi - dy * 0.008)); }   // past the horizon: from below the ground, looking up
+    if (ghostMesh) ghostMesh.visible = false;
+  });
+  canvas.addEventListener('pointerup', e => {
+    isDragging = false; const wasPan = panning; panning = false;
+    const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+    if (state.mode === 'create' && moved < 6 && e.button === 0 && !wasPan) { stopShake(); placeAt(e, e.altKey); updateGhost(e); }
+  });
+  canvas.addEventListener('pointercancel', () => { isDragging = false; panning = false; if (ghostMesh) ghostMesh.visible = false; });
+  canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
+  canvas.addEventListener('contextmenu', e => { if (state.mode === 'create') { e.preventDefault(); stopShake(); placeAt(e, true); updateGhost(e); } });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    let dy = e.deltaY; if (e.deltaMode === 1) dy *= 32; else if (e.deltaMode === 2) dy *= 400;
+    dy = Math.max(-400, Math.min(400, dy));
+    orbit.radius = Math.max(radiusRange[0], Math.min(radiusRange[1], orbit.radius * Math.exp(dy * 0.001)));
+  }, { passive: false });
+  new ResizeObserver(() => resizeViewport()).observe(stageWrap);
+
+  modeGalleryBtn.addEventListener('click', () => { if (state.mode !== 'gallery') enterGallery(); });
+  modeCreateBtn.addEventListener('click', () => { if (state.mode !== 'create') enterCreate(false); });
+  const setBrush = br => {
+    state.brush = br;
+    document.querySelectorAll('.block-chip[data-brush]').forEach(c => c.classList.toggle('active', c.dataset.brush === br));
+    barDir.hidden = state.brush !== 'bar';
+    if (lastHoverEv) updateGhost(lastHoverEv);
+  };
+  document.querySelectorAll('.block-chip[data-brush]').forEach(chip => chip.addEventListener('click', () => setBrush(chip.dataset.brush)));
+  const setBarDir = d => { state.barDir = d; document.querySelectorAll('[data-bardir]').forEach(b => b.classList.toggle('active', +b.dataset.bardir === d)); if (lastHoverEv) updateGhost(lastHoverEv); };
+  document.querySelectorAll('[data-bardir]').forEach(b => b.addEventListener('click', () => setBarDir(+b.dataset.bardir)));
+  const BRUSH_KEYS = { '1': '3', '2': 'slab', '3': 'bar', '4': '1' };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Alt') { altHeld = true; if (lastHoverEv) updateGhost(lastHoverEv); }
+    if (state.mode !== 'create') return;
+    const t = document.activeElement; if (t && (/INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable)) return;
+    if (!e.metaKey && !e.ctrlKey && BRUSH_KEYS[e.key]) { setBrush(BRUSH_KEYS[e.key]); return; }
+    if (state.brush === 'bar' && (e.key === 'r' || e.key === 'R')) setBarDir((state.barDir + 1) % 3);
+  });
+  document.addEventListener('keyup', e => { if (e.key === 'Alt') { altHeld = false; if (lastHoverEv) updateGhost(lastHoverEv); } });
+  window.addEventListener('blur', () => { if (altHeld) { altHeld = false; if (ghostMesh) ghostMesh.visible = false; } });
+  const snapBtn = $('snapBtn');
+  snapBtn.addEventListener('click', () => { state.snap3 = !state.snap3; snapBtn.classList.toggle('active', state.snap3); snapBtn.setAttribute('aria-pressed', String(state.snap3)); snapBtn.textContent = snapLabel(); });
+  const snapLabel = () => state.snap3 ? T('3マス単位に揃える：オン', 'Snap to 3-cell grid: on') : T('3マス単位に揃える：オフ', 'Snap to 3-cell grid: off');
+  addBodyBtn.addEventListener('click', () => { custom.pendingNew = !custom.pendingNew; addBodyBtn.classList.toggle('active', custom.pendingNew); addBodyBtn.textContent = addBodyLabel(); refreshCreateStatus(); });
+  const addBodyLabel = () => custom.pendingNew ? T('次のクリックで別の塊を開始（取り消す）', 'Next click starts a separate shell (cancel)') : T('＋ 別の塊として積む', '+ Start a separate shell');
+  $('undoBtn').addEventListener('click', undo);
+  $('redoBtn').addEventListener('click', redo);
+  // usual shortcuts while building: undo / redo / save
+  document.addEventListener('keydown', e => {
+    if (state.mode !== 'create') return;
+    const t = document.activeElement, typing = t && (/INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable);
+    const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+    if (mod && k === 's') { e.preventDefault(); if (!saveFormBtn.disabled) saveCurrent(); return; }
+    if (typing) return;
+    if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if ((mod && k === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && k === 'y')) { e.preventDefault(); redo(); }
+  });
+  $('resetBlocksBtn').addEventListener('click', () => {
+    pushHistory(); custom.id = null; custom.owner = null; custom.name = ''; formNameInput.value = ''; custom.bodies = []; centerCreateGroup(); leftPanelTitle.textContent = T('自分でつくる', 'Build your own'); customChanged(); updateSaveBtn();
+  });
+  tileBtn.addEventListener('click', () => runTiling().then(updateSaveBtn));
+  saveFormBtn.addEventListener('click', saveCurrent);
+  formNameInput.addEventListener('input', () => { custom.name = formNameInput.value; if (current) { current.title = custom.name || T('オリジナル形状', 'Custom form'); stageFormName.textContent = current.title; } });
+
+  fixToggleBtn.addEventListener('click', () => { state.fixed = !state.fixed; fixToggleBtn.classList.toggle('active', state.fixed); fixToggleBtn.setAttribute('aria-pressed', String(state.fixed)); stopShake(); stopBatch(); updateUI(); });
+  const sectionBar = $('sectionBar'), secSlider = $('secSlider'), secX = $('secX'), secY = $('secY');
+  sectionToggleBtn.addEventListener('click', () => { state.sectionCut = !state.sectionCut; sectionToggleBtn.classList.toggle('active', state.sectionCut); sectionToggleBtn.setAttribute('aria-pressed', String(state.sectionCut)); applySection(); paint(); });
+  secSlider.addEventListener('input', e => { state.secPos = parseFloat(e.target.value); updateSliderFill(secSlider, '#171717'); applySection(); });
+  [secX, secY].forEach(b => b.addEventListener('click', () => { state.secAxis = b === secX ? 'x' : 'y'; secX.classList.toggle('active', state.secAxis === 'x'); secY.classList.toggle('active', state.secAxis === 'y'); applySection(); }));
+  updateSliderFill(secSlider, '#171717');
+  weakToggleBtn.addEventListener('click', () => { state.showWeak = !state.showWeak; weakToggleBtn.classList.toggle('active-accent', state.showWeak); weakToggleBtn.setAttribute('aria-pressed', String(state.showWeak)); paint(); });
+  staticBox.addEventListener('toggle', () => { if (staticBox.open) updateUI(); else paint(); });
+  resetViewBtn.addEventListener('click', () => { orbit = Object.assign({}, orbitHome); });
+  document.querySelectorAll('#viewPresets [data-view]').forEach(b => b.addEventListener('click', () => {
+    const v = b.dataset.view;
+    if (v === 'front') { orbit.theta = 0; orbit.phi = Math.PI / 2; }
+    else if (v === 'side') { orbit.theta = Math.PI / 2; orbit.phi = Math.PI / 2; }
+    else if (v === 'top') { orbit.theta = 0; orbit.phi = 0.08; }
+    else { orbit.theta = orbitHome.theta; orbit.phi = orbitHome.phi; }
+  }));
+  document.querySelectorAll('#clearChips [data-clear]').forEach(b => b.addEventListener('click', () => {
+    state.clear = parseFloat(b.dataset.clear); stopShake(); stopBatch(); updateUI();
+  }));
+  document.querySelectorAll('#screwChips [data-screw]').forEach(b => b.addEventListener('click', () => {
+    state.screws = parseInt(b.dataset.screw, 10); stopShake(); stopBatch(); updateUI();
+  }));
+  let anaTimer = null;
+  const debouncedUI = () => { clearTimeout(anaTimer); anaTimer = setTimeout(updateUI, 350); };
+  dirSlider.addEventListener('input', e => { state.direction = parseInt(e.target.value, 10); stopShake(); stopBatch(); updateUI(); });
+  qpPlay.addEventListener('click', () => { if (!Q.t.length) return; if (!Q.playing && Q.done && Q.playT >= Q.t[Q.t.length - 1] - 1e-6) Q.playT = 0; Q.playing = !Q.playing; setPlayIcon(); drawChart(); });
+  qpSlider.addEventListener('input', e => { const avail = Q.t.length ? Q.t[Q.t.length - 1] : 0; Q.playT = Math.min(avail, parseInt(e.target.value, 10) / 1000 * Q.dur); Q.playing = false; setPlayIcon(); drawChart(); });
+  document.querySelectorAll('[data-mag]').forEach(b => b.addEventListener('click', () => { state.mag = +b.dataset.mag; document.querySelectorAll('[data-mag]').forEach(x => x.classList.toggle('active', x === b)); lastDrawn = -1; }));
+  frictionSlider.addEventListener('input', e => { state.friction = parseFloat(e.target.value); stopShake(); stopBatch(); frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717'); debouncedUI(); });
+  groundSlider.addEventListener('input', e => { state.ground = parseFloat(e.target.value); stopShake(); stopBatch(); updateUI(); });
+  buildOrderSlider.addEventListener('input', e => { stopBuildPlay(); stopQuake(); state.buildStep = parseInt(e.target.value, 10); updateBuildStepUI(); });
+
+  let buildTimer = null;
+  function stopBuildPlay() { state.playingBuild = false; if (buildTimer) clearInterval(buildTimer); buildTimer = null; playBuildBtn.classList.remove('playing'); playIcon.innerHTML = '<polygon points="6,4 20,12 6,20"/>'; }
+  playBuildBtn.addEventListener('click', () => {
+    if (state.playingBuild) { stopBuildPlay(); return; }
+    const max = current && current.parts ? current.parts.length : 0; if (!max) return;
+    stopQuake(); if (state.buildStep >= max) state.buildStep = 0;
+    state.playingBuild = true; playBuildBtn.classList.add('playing');
+    playIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+    const per = Math.max(1, Math.round(max / 90)); updateBuildStepUI();
+    buildTimer = setInterval(() => { if (state.buildStep >= max) stopBuildPlay(); else { state.buildStep = Math.min(max, state.buildStep + per); updateBuildStepUI(); } }, 60);
+  });
+  shakeBtn.addEventListener('click', () => {
+    if (Q.job) { stopQuake(); updateUI(); return; }
+    const L = LEVELS[state.level];
+    if (Q.cond === condKey(state.rec, L.I) && Q.t.length) { Q.playT = 0; Q.playing = true; setPlayIcon(); quakePlayer.hidden = false; return; }
+    startQuake();
+  });
+
+  // ------------------------------------------------------------------ "?" explanations
+  const HELP = {
+    create: () => `<h3>つくるの使い方</h3><ul>
+      <li>地面かブロックの面をクリックすると、選んだブロックを積めます。右クリック（または Alt を押しながらクリック）で取り除きます。Alt を押している間は消える範囲が赤く表示されます。</li>
+      <li>ドラッグで視点を回します（地面の下に回り込んで、下から見上げることもできます）。Shiftを押しながらドラッグ（またはホイールを押しながらドラッグ）すると、CADソフトのように視点を平行に移動できます。スクロールで拡大・縮小します。</li>
+      <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。「3マス単位に揃える」をオンにすると3マスごとに揃います。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
+      <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
+      <li>「＋ 別の塊として積む」を押すと、次のクリックから別の閉じた殻（塊）を積み始めます。</li>
+      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。そのあと右側の「揺らす」で地震の揺れを試せます。</li></ul>`,
+    colors: () => `<h3>青と赤の意味</h3><p>ブロックを置く前にかざした段階で、置いたあとの形を自動で調べます。</p><ul>
+      <li><b style="color:#4f86e8">青</b>：同じパネルだけで、カットせず、重ならずに、閉じた殻として組める形です。</li>
+      <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
+      <li><b style="color:#d9a400">黄</b>：1つの殻として組めますが、どの並べ方でも、パネルの角（厚み分の立方体）が2枚で重なる所が残ります。重なりが最も少ない並べ方を探し、割り付けると重なる所だけを光らせて表示します。</li>
+      <li>灰色：確認中、または時間内に判定できなかった形です。</li></ul>
+      <p>判定は、考えられるパネルの並べ方をすべて調べています（数理最適化による全探索）。角のほぞはすべて同じ向きに出るため、たとえば平らな台の両端に、向きの違う塔を立てると、隙間なくは閉じられなくなります。</p>`,
+    form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(f.name)}</h3><p>${esc(f.desc)}</p>` : '<p>この形には説明がありません。</p>'; },
+    model: () => `<h3>地震の計算の方法と根拠</h3>
+      <p>パネルは、<b>OSB（両面 12mm）で断熱材 EPS（ビーズ法ポリスチレン）を挟んだ構造用断熱パネル</b>とし、1枚ずつを変形しない塊（剛体）として扱います。パネルどうしは<b>接着もビス留めもせず、人の手で組むだけ</b>という前提です。ほぞの面が触れ合っている所だけで押し合い、摩擦で滑りに抵抗します（引っ張る力には抵抗しません）。ほぞには手作業による<b>すき間（あそび）</b>があるものとします。押されたEPSはつぶれます（元に戻らない変形）。そこへ震度に合わせた標準の地震の揺れを入れ、約0.00006秒ごとに全パネルの動きを計算します（個別要素法。石積みやブロック構造の地震解析で使われる方法です）。</p>
+      <h4>使っている値</h4><table>
+      <tr><td>パネルの構成と重さ</td><td>OSB 12mm＋EPS 96mm＋OSB 12mm（厚さ120mm）。OSBの密度 640 kg/m³（JAS構造用パネル12mmの測定平均 639）、EPSの密度 20 kg/m³。パネル全体では約144 kg/m³（ほぞ付き1枚 880×2400 で約30kg）</td></tr>
+      <tr><td>パネルどうしの摩擦</td><td>静止0.40・滑り出したあと0.30（OSB・EPSの面どうし。木質材料の静止摩擦係数は0.25〜0.5、滑り出したあとは静止の0.6〜0.9倍）</td></tr>
+      <tr><td>地面（基礎）との摩擦</td><td>0.40（欧州の木構造規準 EN 1995-2 の木材とコンクリートの値）。「基礎に固定」では滑らないものとします（浮き上がりは起こります）</td></tr>
+      <tr><td>接触面の硬さ</td><td>パネルの<b>面</b>が押される所は、OSB と EPS が重なって縮むため柔らかく、面積1m²あたり約5×10⁷ N/m（EPS のヤング係数 約5 N/mm² ÷ 0.096 m）。パネルの<b>端（小口）</b>どうしが押し合う所は、OSB の2枚が力を受けるため硬く、約3×10⁹ N/m（OSB の面内ヤング係数 3,500 N/mm²、EN 12369-1）</td></tr>
+      <tr><td>EPS のつぶれ</td><td>EPS 100 相当：10%縮んだときの圧縮応力 0.10 N/mm²（EN 13163）。その0.85倍で降伏し、縮むほど少し硬くなります。OSB の表板が力を広げるので、つぶれる面積は接触面の1.2倍とします</td></tr>
+      <tr><td>ほぞのすき間</td><td>既定は各面 0.5mm（合計 1mm、手加工を想定）。右パネルで「0mm（ぴったり）」に切り替えられます（すき間がわずかでも、下に支えのない水平のパネルは摩擦で留まれず落ちますが、すき間ゼロやビスありにすると挙動が変わります）</td></tr>
+      <tr><td>ビス・接着</td><td>接着はなし。既定はビスなし（接触と摩擦のみ）ですが、右パネルで「各接合1本」のビス留めに切り替えられます</td></tr>
+      <tr><td>ぶつかったときの跳ね返り</td><td>ほとんど跳ねない設定（反発係数 約0.16）</td></tr></table>
+      <h4>計算が正しいかの確認</h4><table>
+      <tr><th>確かめたこと</th><th>理論・公表値</th><th>この計算</th></tr>
+      <tr><td>揺れる地面の上を滑る箱（Newmarkの方法）</td><td>8.8 mm</td><td>8.9 mm</td></tr>
+      <tr><td>立てたパネル（厚120・高2400）が浮き始める揺れ</td><td>0.050 g</td><td>0.052 g</td></tr>
+      <tr><td>傾けて離した塊が倒れ戻るまでの時間（Housner）</td><td>0.387 秒</td><td>0.385 秒</td></tr>
+      <tr><td>着地の衝突で回転の速さが減る割合（Housner）</td><td>0.85</td><td>0.87</td></tr>
+      <tr><td>震度の計算（気象庁の算出方法）を実際の4地震の記録で確認</td><td>6.4 / 6.0 / 6.2 / 6.2</td><td>6.4 / 6.0 / 6.2 / 6.2</td></tr>
+      <tr><td>時間の刻みを3分の1にしたとき（立方体・震度7）</td><td>—</td><td>結果が一致</td></tr></table>
+      <h4>この計算でわからないこと</h4><ul>
+      <li>実際のほぞのすき間。結果はこれに大きく左右されます。ビスや受け材で留めれば、結果は大きく変わります（この計算には含めていません）。</li>
+      <li>パネル自体の曲げ・せん断変形、OSB 表板のはがれ、EPS のクリープ（長期の縮み）、湿気による変化、地盤による揺れの増幅。</li>
+      <li>ほぞが半分以上外れたあとの崩れ方。揺れの終わりまで動きを計算して表示しますが、新しくぶつかる所はパネルの芯の箱どうしの簡略な接触で扱うため、目安です。</li>
+      <li>パネルが揺れ動く様子（ロッキング）は、わずかな条件の違いで変わることがあります。隣り合う震度の結果もあわせて見てください。実際の地震は、同じ震度でも揺れ方が違います。</li>
+      <li>模型や実物での振動実験による確認はまだしていません。実際に建てる前には、構造の専門家による確認と実験が必要です。</li></ul>`,
+    records: () => `<h3>入力する揺れ</h3><p>特定の地震の記録ではなく、建築の耐震設計で使う標準的な揺れを1種類作って使っています。</p><ul>
+      <li>揺れの周期ごとの強さ（加速度応答スペクトル）を、建築基準法の告示（平成12年建設省告示第1461号）の設計用スペクトルの形に合わせています（ずれ15%以内）。</li>
+      <li>水平2方向（X・Y）に別々の揺れを入れます。長さは30秒で、3秒かけて強まり、15秒まで強く揺れ、その後おさまります。</li>
+      <li>この揺れの大きさを一様に拡大・縮小し、気象庁の「計測震度の算出方法」で計算した値が、選んだ震度の真ん中になるようにしています。</li></ul>
+      <p>同じ震度でも、実際の地震では揺れ方（周期や続く時間）が地震ごとに違い、結果も変わります。この標準の揺れは、そうした個別の違いを除いて、震度だけで形どうしを比べるためのものです。</p>`,
+
+    shindo: () => `<h3>震度について</h3><p>震度は、その場所がどれだけ強く揺れたかを表します。この計算では、標準の揺れの大きさを一様に拡大・縮小して、気象庁の「計測震度の算出方法」で計算した値が、それぞれの震度の真ん中になるように合わせています。</p><table>
+      <tr><th>震度</th><th>計測震度の範囲</th><th>合わせた値</th></tr>
+      <tr><td>5弱</td><td>4.5〜5.0</td><td>4.75</td></tr><tr><td>5強</td><td>5.0〜5.5</td><td>5.25</td></tr><tr><td>6弱</td><td>5.5〜6.0</td><td>5.75</td></tr><tr><td>6強</td><td>6.0〜6.5</td><td>6.25</td></tr><tr><td>7</td><td>6.5以上</td><td>6.75</td></tr></table>
+      <p><b>マグニチュードを使わない理由：</b>マグニチュードは地震そのものの大きさで、建物がどれだけ揺れるかは、震源からの距離や地盤で大きく変わります（同じM7.3でも、震源の近くは震度7、遠くは震度4など）。建物の強さを表すには、その場所の揺れの強さである震度が適しています。</p>`,
+    press: () => `<h3>断熱材（EPS）にかかる最大の圧力</h3><p>パネルの<b>面</b>が隣のパネルに押される所で、押す力を接触面の面積で割った値の最大です。面を押されると、OSB の表板の下の EPS が力を受けます。揺れでパネルが傾くと、角の小さな面積に力が集中して大きくなります。</p><p>目安の 0.10 N/mm² は、EPS 100（EN 13163）が10%縮むときの圧縮応力です。これに近づくと EPS がつぶれ始め、元に戻りません。つぶれた深さも表示します。5mmを超えると「損傷」と判定します。</p><p>壁や上の階の重さがパネルの面にかかる所（床の上に立つ壁の下など）は、構造用断熱パネルの弱点です。実際の施工では、こうした所に木材の受け材を入れるのが一般的です。</p>`,
+    hang: () => `<h3>摩擦だけで支えるパネル・自重でのずれ</h3><p>真下に支えるパネル（や地面）がつながっていない水平のパネルの枚数です。天井や張り出しの下面になるパネルで、両脇のほぞとの摩擦だけで留まっています。</p><p>接着しない場合、このパネルが落ちずに留まるかどうかは、ほぞのきつさ（加工精度）とビスに大きく左右されます。この計算では、ほぞに各面0.5mmのすき間があり、ビスでは留めていないものとしています。実際に組むときは、このパネルをビスや受け材で確実に留め、組んだあとに下がらないか確かめてください。</p><p>「地震の前に自重でずれた量」は、組み上げたあと自分の重さだけで、隣のパネルとの間に生じたずれの最大値です。地震の結果（部材どうしのずれ・残ったずれ）は、ここから地震によって増えた分を表します。ほぞが外れたかどうか（倒壊の判定）は、両方を合わせた量で判定します。</p>`,
+    grades: () => `<h3>判定の基準</h3><table>
+      <tr><th>表示</th><th>判定</th><th>基準</th></tr>
+      <tr><td style="color:#73c575">○</td><td>無被害</td><td>地震による、隣り合うパネルどうしのずれが最大2mm未満（地面からの浮き上がりも5mm未満）</td></tr>
+      <tr><td style="color:#a9c95a">△</td><td>軽微</td><td>ずれが最大10mm未満で、揺れのあとに残るずれが5mm未満</td></tr>
+      <tr><td style="color:#e59a24">▲</td><td>損傷</td><td>はっきりずれる・浮き上がる、または EPS が5mmを超えてつぶれるが、ほぞは外れない</td></tr>
+      <tr><td style="color:#eb4721">×</td><td>倒壊の恐れ</td><td>ずれ（自重でのずれを含む合計）がパネルの厚みの半分＝ほぞの深さの半分を超えた（ほぞが外れ始めた）</td></tr></table>
+      <p>形全体が地面の上を滑ることは、パネルが外れないので判定には入れず、別に「形全体が地面を滑った距離」として表示します。</p>
+      <p>ギャラリーの基本の形は、パネル880×2400×120、パネルどうしの摩擦0.40、地面に置いただけ（摩擦0.4）、揺れの向き0°で計算済みです。条件を変えたときや、つくった形は「揺らす」でその場で計算します。</p>`,
+    friction: () => `<h3>パネルどうしの摩擦係数</h3><p>パネルどうしが滑り始めるときの、押しつける力に対する横向きの力の割合です。OSB の表面や EPS の切り口どうしでは0.3〜0.5程度で、表面の状態や湿り気で変わります。滑り出したあとは、この値の0.75倍として計算します。</p>`,
+    static: () => `<h3>ゆっくり押したときの限界（簡易計算）</h3><p>地震の揺れを、ゆっくりと一定に増えていく横向きの力に置き換えて、パネルが動き出す限界を求める簡易な計算です（数値は、自重に対する横向きの力の割合）。</p><p>この方法は、パネルどうしを押しつけ合う力を都合よく仮定できてしまうため、摩擦だけで留まっているパネルがある形では強めに出ます。また、実際の地震は短い時間で向きが変わるため、この値を少し超えても倒れるとは限りません。判定には上の「揺らす」の結果を使ってください。「震度に直すと」は、標準の揺れの最大加速度がこの値に達する震度です。</p>`,
+  };
+  const FORM_EN = {
+    S1: 'A bridge built from two closed shells that corbel out from each bank and lean on each other at the crown – the principle of Japan’s Saruhashi bridge.',
+    S2: 'A dome made of closed boxes crib-stacked in a pinwheel pattern, each course stepping inward until the space closes. A chamber with an entrance.',
+    S3: 'Four corbelled beams whose tips rest on one another – a reciprocal structure. Its four-fold symmetry is impossible for a single shell.',
+    S4: 'A single closed shell stepped up into one corner in a 3:2:1 ratio. High capacity from very few parts.',
+    CUBE: 'A 3×3×3-grid cube, the same as the original data. 18 panels.',
+    C1: 'Two cubes interpenetrating, offset along their body diagonal.',
+    C2: 'A cube with six of its eight corners cut away, keeping the two on the axis. Seen along the diagonal it reads as a hexagon.',
+    C3: 'Three arms, each turned 120° about the diagonal. A chiral form.',
+    C4: 'Three square prisms interpenetrating, each shifted along the diagonal. Seen along the axis they form a six-pointed star.',
+    C5: 'A pinwheel with rotoreflection symmetry (S6): six arms twisting about the diagonal.',
+    C6: 'A burr-like form with six arms – D3d, the highest symmetry this panel can reach.',
+    C7: 'A tower of eight boxes stacked with alternating one-module offsets.',
+  };
+  const formName = f => T(f.name, f.en || f.name);
+  const formDesc = f => T(f.desc, FORM_EN[f.key] || '');
+  const HELP_EN = {
+    create: () => `<h3>How to use Build</h3><ul>
+      <li>Click the ground or the face of a block to add the selected block. Right-click (or Alt+click) a block to remove it; holding Alt highlights the cells to be removed in red.</li>
+      <li>Drag to orbit the view (you can also go below the ground and look up). Shift+drag (or drag with the middle button) moves the view, as in CAD software. Scroll to zoom.</li>
+      <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Turn on “Snap to 3-cell grid” to place them every three cells. Press keys <b>1–4</b> to switch block types.</li>
+      <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
+      <li>“+ Start a separate shell” makes your next click begin a new, separate closed shell.</li>
+      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Then use Shake on the right to test the form in an earthquake.</li></ul>`,
+    colors: () => `<h3>What blue and red mean</h3><p>As soon as you hover over a spot, the page checks the shape you would get by placing the block there.</p><ul>
+      <li><b style="color:#4f86e8">Blue</b>: the shape can be closed with this single panel type – no cutting and no overlaps.</li>
+      <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
+      <li><b style="color:#d9a400">Yellow</b>: it closes as one shell, but in every layout some panel corners (a cube one thickness wide) end up shared by two panels. The layout with the fewest overlaps is used, and after “Lay out panels” only the overlapping spots glow.</li>
+      <li>Grey: still checking, or the check ran out of time.</li></ul>
+      <p>The check searches every possible layout of the panels (exhaustive search by mathematical optimisation). The finger joints at the corners all lean the same way, so, for example, towers at opposite ends of a flat base cannot both be closed exactly.</p>`,
+    form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(formName(f))}</h3><p>${esc(formDesc(f))}</p>` : '<p>No description for this form.</p>'; },
+    model: () => `<h3>How the earthquake test works</h3>
+      <p>Each panel is a <b>structural insulated panel: an EPS (expanded polystyrene) core between two 12 mm OSB skins</b>, modelled as a rigid block. The panels are <b>neither glued nor screwed; they are simply put together by hand</b>. They push on each other only where their finger joints touch, and friction resists sliding (nothing resists pulling apart). The hand-made joints have <b>play</b>, and EPS that is pressed hard <b>crushes</b> for good. A standard earthquake motion, scaled to the chosen intensity, is applied to the ground, and the motion of every panel is computed in steps of about 0.00006 s – the discrete element method used for the seismic analysis of masonry and block structures.</p>
+      <h4>Values used</h4><table>
+      <tr><td>Make-up and weight</td><td>12 mm OSB + 96 mm EPS + 12 mm OSB (120 mm). OSB 640 kg/m³ (measured mean of 12 mm JAS structural panels: 639), EPS 20 kg/m³; about 144 kg/m³ overall (some 30 kg for a notched 880×2400 panel)</td></tr>
+      <tr><td>Panel-to-panel friction</td><td>0.40 at rest, 0.30 once sliding (OSB and EPS faces; wood-based materials are 0.25–0.5 at rest, and 0.6–0.9 of that once sliding)</td></tr>
+      <tr><td>Friction against the ground</td><td>0.40 (timber on concrete, EN 1995-2). “Anchored” means the form cannot slide, though it can still lift</td></tr>
+      <tr><td>Contact stiffness</td><td>Where a panel <b>face</b> is pressed, OSB and EPS compress in series: soft, about 5×10⁷ N/m per m² (EPS modulus about 5 N/mm² over 0.096 m). Where panel <b>edges</b> push on each other, the two OSB skins carry the load: stiff, about 3×10⁹ N/m per m² (OSB in-plane modulus 3,500 N/mm², EN 12369-1)</td></tr>
+      <tr><td>EPS crushing</td><td>EPS 100: 0.10 N/mm² at 10 % compression (EN 13163). It yields at 0.85 of that and hardens slowly as it is crushed. The OSB skin spreads a load, so the crushed area is taken as 1.2 × the contact area</td></tr>
+      <tr><td>Joint play</td><td>Default 0.5 mm per face (1 mm in total) for hand-cut joints; switchable to 0 mm (tight fit) on the right panel. Without screws, even small play lets unsupported horizontal panels slip down, whereas tight fit or screws change the response</td></tr>
+      <tr><td>Screws, glue</td><td>No glue. Default has no screws (contact and friction only); switchable to 1 screw per touching pair on the right panel</td></tr>
+      <tr><td>Impact bounce</td><td>Almost none (coefficient of restitution about 0.16)</td></tr></table>
+      <h4>Checks against known results</h4><table>
+      <tr><th>Check</th><th>Theory / published</th><th>This model</th></tr>
+      <tr><td>Box sliding on a shaking floor (Newmark)</td><td>8.8 mm</td><td>8.9 mm</td></tr>
+      <tr><td>Ground acceleration that starts to lift a standing panel (120 thick, 2400 tall)</td><td>0.050 g</td><td>0.052 g</td></tr>
+      <tr><td>Time for a tilted block to fall back after release (Housner)</td><td>0.387 s</td><td>0.385 s</td></tr>
+      <tr><td>Share of rocking speed kept after an impact (Housner)</td><td>0.85</td><td>0.87</td></tr>
+      <tr><td>Intensity calculation (JMA method) checked on four real records</td><td>6.4 / 6.0 / 6.2 / 6.2</td><td>6.4 / 6.0 / 6.2 / 6.2</td></tr>
+      <tr><td>One third of the time step (cube, intensity 7)</td><td>—</td><td>Same result</td></tr></table>
+      <h4>What this model cannot tell you</h4><ul>
+      <li>The real play in the joints – the results depend strongly on it. Screws or supporting timbers would change the results a lot; they are not included here.</li>
+      <li>Bending and shear of the panels themselves, delamination of the OSB skins, creep of the EPS (slow long-term compression), moisture effects, and amplification of shaking by the soil.</li>
+      <li>How the form falls once a joint is more than halfway out. The motion is computed to the end of the shaking, but new collisions are handled with simplified box contacts, so it is only indicative.</li>
+      <li>Rocking can change with tiny differences in conditions, so read neighbouring intensities together. Real earthquakes of the same intensity also shake in different ways.</li>
+      <li>No shaking-table test on a model or full-size panels has been done yet. Before anything is built, a structural engineer should check the design and it should be tested.</li></ul>`,
+    records: () => `<h3>The ground motion</h3><p>Rather than a record of a particular earthquake, the test uses one standard ground motion of the kind used in seismic design.</p><ul>
+      <li>Its strength at each period (acceleration response spectrum) follows the shape of the design spectrum in the Japanese building code (MOC Notification No. 1461, 2000), within 15%.</li>
+      <li>Two independent horizontal components (X and Y). It lasts 30 s: building up over 3 s, strong until 15 s, then dying away.</li>
+      <li>The motion is scaled up or down uniformly so that its intensity, computed with the JMA’s official method, sits in the middle of the chosen intensity class.</li></ul>
+      <p>Real earthquakes of the same intensity shake differently – in period and duration – and give different results. This standard motion removes those differences so that forms can be compared by intensity alone.</p>`,
+
+    shindo: () => `<h3>About seismic intensity</h3><p>Seismic intensity (shindo) describes how strongly the ground shook at a particular place, on the Japan Meteorological Agency (JMA) scale. Here, the standard ground motion is scaled up or down uniformly until its intensity, computed with the JMA’s official method, sits in the middle of each class.</p><table>
+      <tr><th>JMA intensity</th><th>Instrumental range</th><th>Value used</th></tr>
+      <tr><td>5 Lower</td><td>4.5–5.0</td><td>4.75</td></tr><tr><td>5 Upper</td><td>5.0–5.5</td><td>5.25</td></tr><tr><td>6 Lower</td><td>5.5–6.0</td><td>5.75</td></tr><tr><td>6 Upper</td><td>6.0–6.5</td><td>6.25</td></tr><tr><td>7</td><td>6.5 and above</td><td>6.75</td></tr></table>
+      <p><b>Why not magnitude?</b> Magnitude measures the size of the earthquake itself. How hard a building is shaken depends heavily on its distance from the source and on the ground beneath it – the same M7.3 can mean intensity 7 near the fault and 4 far away. To rate a structure, the intensity of shaking at its site is the right measure.</p>`,
+    press: () => `<h3>Peak pressure on the EPS core</h3><p>Where a panel <b>face</b> is pressed by its neighbour, the largest contact force divided by the contact area. A pressed face loads the EPS under its OSB skin. When a panel tilts, the force concentrates on a small area at its corner, so this value rises.</p><p>The 0.10 N/mm² limit is the stress at which EPS 100 (EN 13163) is compressed by 10 %. Near it the EPS starts to crush, and it does not recover. The crushed depth is shown too; more than 5 mm counts as damage.</p><p>Places where walls or upper floors bear on a panel face (under a wall standing on a floor, for example) are the weak point of structural insulated panels. On site, timber blocking is usually fitted there.</p>`,
+    hang: () => `<h3>Friction-held panels and settling</h3><p>The number of horizontal panels with no chain of panels (or ground) supporting them from below. They are ceilings or the undersides of overhangs, held in place only by friction against the fingers on either side.</p><p>Without glue, whether such a panel stays put depends strongly on how tightly the joints fit and on the screws. The model gives every joint face 0.5 mm of play and no screws. On site, fix these panels securely with screws or supporting timbers, and check after assembly that they do not sag.</p><p>“Settling under self-weight” is the largest slip between neighbouring panels caused by the form’s own weight alone, right after assembly. The earthquake results (max slip and slip left after shaking) show what the shaking adds on top. Whether a joint has come out (the collapse check) uses the two together.</p>`,
+    grades: () => `<h3>How damage is graded</h3><table>
+      <tr><th>Mark</th><th>Grade</th><th>Criterion</th></tr>
+      <tr><td style="color:#73c575">○</td><td>No damage</td><td>Slip between neighbouring panels caused by the shaking stays under 2 mm (and uplift from the ground under 5 mm)</td></tr>
+      <tr><td style="color:#a9c95a">△</td><td>Minor</td><td>Slip under 10 mm, and less than 5 mm left after the shaking</td></tr>
+      <tr><td style="color:#e59a24">▲</td><td>Damaged</td><td>Clear slip or uplift, or EPS crushed by more than 5 mm, but no joint comes out</td></tr>
+      <tr><td style="color:#eb4721">×</td><td>Risk of collapse</td><td>Total slip (including settling) exceeds half the panel thickness, i.e. half the finger depth – a joint has started to come out</td></tr></table>
+      <p>Sliding of the whole form across the ground does not separate any panels, so it is not part of the grade; it is shown separately as “Sliding of the whole form”.</p>
+      <p>The basic forms in the gallery are precomputed for a 880×2400×120 panel, panel friction 0.40, resting on the ground (friction 0.4), and direction 0°. With other settings, or for forms you build, Shake computes the result on the spot.</p>`,
+    friction: () => `<h3>Panel-to-panel friction</h3><p>The ratio of the sideways force needed to start panels sliding to the force pressing them together. Between OSB surfaces and cut EPS faces it is about 0.3–0.5, depending on the surface and on moisture. Once sliding, the model uses 0.75 of this value.</p>`,
+    static: () => `<h3>Limit under a slowly applied push (simplified)</h3><p>A quick check that replaces the earthquake by a sideways force growing slowly and steadily, and finds the force at which panels start to move (shown as a fraction of the form’s weight).</p><p>This method is free to assume convenient clamping forces between panels, so it overrates forms that have panels held only by friction. Real earthquakes also reverse direction within fractions of a second, so going slightly beyond this value does not necessarily bring a form down. Use the Shake results above for judgements. “As JMA intensity” is the intensity at which the standard motion’s peak acceleration reaches this value.</p>`,
+    order: () => `<h3>Assembly sequence</h3><p>The order follows one fixed site rule, applied <b>mechanically</b> and the same way for every form:</p><ol>
+      <li><b>Floor:</b> all floor panels of the tier go in first.</li>
+      <li><b>Walls:</b> then the walls of the tier, from the bottom up; at each height, <b>corner walls (those locking into a wall at right angles) first</b>.</li>
+      <li><b>Ceiling:</b> only when every wall of the tier is in, the ceiling (which is also the floor of the tier above).</li>
+      <li>Repeat tier by tier from the bottom.</li>
+      <li><b>At every step, the next panel is the one that interlocks with the most faces of what is already built</b> (ties: the one with the most faces overall, then the one nearest the previous panel).</li></ol>
+      <p>Tiers are separated at the heights where horizontal panels sit. The label under the slider gives each panel's role (tier n floor, wall or ceiling) and how it goes in.</p>
+      <p><b>Warnings:</b> the fingers interlock vertically where walls meet at a corner, and horizontally where a wall meets a floor. So in this order some panels cannot go in by one straight move (none in the cube; a few to a few dozen in other forms). They are marked “cannot go in by one straight move” and need a little extra handling, such as lifting or shifting a neighbouring panel slightly. Panels with nothing directly beneath them are marked as needing temporary shoring.</p>`,
+  };
+  const HELP_ORDER_JA = () => `<h3>組み立て順</h3><p>実際に現場で組むことを想定し、次の決まりで<b>機械的に</b>順番を決めています。どの形でも同じ決まりです。</p><ol>
+      <li><b>床：</b>その層の床を、すべて最初に置く</li>
+      <li><b>壁：</b>その層の壁を、下から順に置く。同じ高さでは、<b>角になる壁（直交する壁とかみ合う壁）を先に</b>置く</li>
+      <li><b>天井：</b>その層の壁をすべて組み終えてから、天井を置く（天井は上の層の床を兼ねる）</li>
+      <li>これを下の層から順に繰り返す</li>
+      <li><b>すべての工程で、すでに組んだパネルと噛み合う面が多いものから置く</b>（同じ数なら、形全体で噛み合う面が多いもの、さらに直前のパネルに近いもの）</li></ol>
+      <p>層は、水平パネルのある高さで区切っています。スライダーの下に、各パネルの役割（○層目の床・壁・天井）と入れ方を表示します。</p>
+      <p><b>注意の表示：</b>ほぞは、壁どうしの角では上下に、壁と床の間では水平に交互にかみ合います。そのため、この順番では、1方向にまっすぐ動かすだけでは入らないパネルがあります（立方体は0枚、ほかの形は数枚〜数十枚）。そのパネルには「まっすぐには差し込めない」と表示します。隣のパネルを少し浮かせる・ずらすなどの工夫が必要です。真下に支えがないパネルには「仮の支えが必要」と表示します。</p>`;
+  let helpFor = null;
+  function openHelp(btn) {
+    const key = btn.dataset.help, f = key === 'order' ? (LANG === 'en' ? HELP_EN.order : HELP_ORDER_JA) : (LANG === 'en' ? HELP_EN : HELP)[key]; if (!f) return;
+    if (helpFor === btn && !helpPop.hidden) { closeHelp(); return; }
+    helpBody.innerHTML = f(); helpPop.hidden = false; helpFor = btn; btn.setAttribute('aria-expanded', 'true');
+    const r = btn.getBoundingClientRect(), W = helpPop.offsetWidth, H = helpPop.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    let x = r.left - W - 10; if (x < 12) x = Math.min(vw - W - 12, r.right + 10); if (x < 12) x = 12;
+    let y = Math.min(vh - H - 12, Math.max(12, r.top - 20));
+    helpPop.style.left = x + 'px'; helpPop.style.top = y + 'px';
+  }
+  function closeHelp() { helpPop.hidden = true; if (helpFor) helpFor.setAttribute('aria-expanded', 'false'); helpFor = null; }
+  document.addEventListener('click', e => { const b = e.target.closest('.help-btn'); if (b) { e.preventDefault(); e.stopPropagation(); openHelp(b); } else if (!helpPop.hidden && !helpPop.contains(e.target)) closeHelp(); }, true);
+  $('helpClose').addEventListener('click', closeHelp);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeHelp(); });
+
+  // ------------------------------------------------------------------ language
+  const langBtn = $('langBtn');
+  function setLang(l) {
+    LANG = l; try { localStorage.setItem('fithouse.lang', l); } catch (e) { /* ignore */ }
+    window.FH_I18N.apply(l);
+    langBtn.textContent = l === 'en' ? '日本語' : 'EN';
+    snapBtn.textContent = snapLabel(); addBodyBtn.textContent = addBodyLabel();
+    updateBrushLabels(); updateSaveBtn(); updateTileBtn(); closeHelp();
+    { const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`; }
+    if (state.mode === 'gallery') { leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery'); stageHint.textContent = T('ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大', 'Drag to orbit · Shift+drag to pan · scroll to zoom'); buildGallery(); if (current && current.sel) { const f = Store.get(current.sel.owner, current.sel.id); if (f) current.title = formTitle(f); } }
+    else { leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.textContent = T(`${state.panel.a}mm 格子`, `${state.panel.a} mm grid`); stageHint.textContent = T('クリックで積む · 右クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click to remove · drag to orbit · Shift+drag to pan'); refreshCreateStatus(); }
+    if (!panelPop.hidden) showPanelInfo();
+    drawChart(); quakeStatusText(); updateUI();
+  }
+  langBtn.addEventListener('click', () => setLang(LANG === 'en' ? 'ja' : 'en'));
+
+  // ------------------------------------------------------------------ boot
+  const safeHash = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch (e) { return ''; } };
+  try { const p = JSON.parse(localStorage.getItem('fithouse.panel') || 'null'); if (p && p.a > p.t * 1.2 && p.t >= 20 && p.t <= 400) { state.panel = p; metric = FH.Metric(p.a, p.t); } } catch (e) { /* default */ }
+  { const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`; }
+  initThree();
+  if (LANG !== 'ja') { window.FH_I18N.apply(LANG); langBtn.textContent = '日本語'; snapBtn.textContent = snapLabel(); addBodyBtn.textContent = addBodyLabel(); updateBrushLabels(); }
+  let pendingHash = safeHash();
+  Store.onChange(() => {
+    if (state.mode !== 'gallery') { updateSaveBtn(); return; }
+    buildGallery();
+    if (pendingHash) { const f = Store.list().find(x => x.data.preset === pendingHash || x.id === pendingHash || (x.data.name || '').startsWith(pendingHash + ' ')); if (f) { pendingHash = ''; selectForm({ kind: 'saved', id: f.id, owner: f.owner }); return; } }
+    if (!state.sel || !Store.get(state.sel.owner, state.sel.id)) selectForm(firstForm());
+  });
+  buildGallery();
+  const hash = safeHash();
+  selectForm(firstForm());
+  Store.init();
+  if (hash.startsWith('create')) { enterCreate(false); if (hash === 'create-tile') runTiling().then(updateSaveBtn); }
+})();

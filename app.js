@@ -2281,7 +2281,6 @@
   dirSlider.addEventListener('input', e => { state.direction = parseInt(e.target.value, 10); stopShake(); stopBatch(); updateUI(); });
   qpPlay.addEventListener('click', () => { if (!Q.t.length) return; if (!Q.playing && Q.done && Q.playT >= Q.t[Q.t.length - 1] - 1e-6) Q.playT = 0; Q.playing = !Q.playing; setPlayIcon(); drawChart(); });
   qpSlider.addEventListener('input', e => { const avail = Q.t.length ? Q.t[Q.t.length - 1] : 0; Q.playT = Math.min(avail, parseInt(e.target.value, 10) / 1000 * Q.dur); Q.playing = false; setPlayIcon(); drawChart(); });
-  document.querySelectorAll('[data-mag]').forEach(b => b.addEventListener('click', () => { state.mag = +b.dataset.mag; document.querySelectorAll('[data-mag]').forEach(x => x.classList.toggle('active', x === b)); lastDrawn = -1; }));
   frictionSlider.addEventListener('input', e => { state.friction = parseFloat(e.target.value); stopShake(); stopBatch(); frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717'); debouncedUI(); });
   groundSlider.addEventListener('input', e => { state.ground = parseFloat(e.target.value); stopShake(); stopBatch(); updateUI(); });
   buildOrderSlider.addEventListener('input', e => { stopBuildPlay(); stopQuake(); state.buildStep = parseInt(e.target.value, 10); updateBuildStepUI(); });

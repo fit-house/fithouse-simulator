@@ -63,7 +63,7 @@
       let i = ja ? t.indexOf('。') + 1 : (() => { const m = /[.!?](\s|$)/.exec(t.slice(20)); return m ? 20 + m.index + 1 : 0; })();
       const head = i > 0 ? t.slice(0, i).trim() : t, rest = i > 0 ? t.slice(i).trim() : '';
       el.hidden = !t;
-      if (rest.length < 12) { el.textContent = t; return; }
+      if (rest.length < 12 || t.length < 60) { el.textContent = t; return; }   // short notes stay whole
       const d = el.querySelector('details.note-more'), open = !!(d && d.open);
       el.innerHTML = `<span class="note-head">${esc(head)}</span><details class="note-more"${open ? ' open' : ''}><summary>${esc(T('詳しく', 'Details'))}</summary><div>${esc(rest)}</div></details>`;
     };
@@ -1575,6 +1575,21 @@
   const blockMM = (c, off) => [0, 1, 2].map(k => c[k] * state.panel.a + off[k] * state.panel.t);    // min corner (mm); bodies shift by whole thicknesses
   function cubeToDisp(c, off) { const m = blockMM(c, off), h = state.panel.a / 2; return [(m[0] + h) / 1000, (m[2] + h) / 1000, -(m[1] + h) / 1000]; }
 
+  function removeCells(pk, b) {
+    const B = state.brush === '1' ? [1, 1, 1] : state.brush === 'slab' ? [3, 3, 1] : state.brush === 'bar' ? [0, 1, 2].map(k => k === state.barDir ? 3 : 1) : [3, 3, 3];
+    const nrm = pk.normal.map(x => -x), base = brushCells(pk.remove, nrm);
+    const lo0 = [0, 1, 2].map(k => Math.min(...base.map(c => c[k])));
+    const shifts = [0, 1, 2].map(k => nrm[k] !== 0 || B[k] === 1 ? [0] : [-1, 0, 1]);     // slide only across the clicked face, keeping the clicked cell inside
+    let best = null, bestN = -1;
+    for (const sx of shifts[0]) for (const sy of shifts[1]) for (const sz of shifts[2]) {
+      const lo = [lo0[0] + sx, lo0[1] + sy, lo0[2] + sz], cells = [];
+      for (let x = 0; x < B[0]; x++) for (let y = 0; y < B[1]; y++) for (let z = 0; z < B[2]; z++) { const c = [lo[0] + x, lo[1] + y, lo[2] + z]; if (b.cubes.has(k3(c))) cells.push(c); }
+      if (!cells.some(c => c[0] === pk.remove[0] && c[1] === pk.remove[1] && c[2] === pk.remove[2])) continue;
+      const nC = cells.length - (sx || sy || sz ? 0.5 : 0);   // prefer the centred box on ties
+      if (nC > bestN) { bestN = nC; best = cells; }
+    }
+    return best || base.filter(c => b.cubes.has(k3(c)));
+  }
   function brushCells(anchor, normal) {
     const B = state.brush === '1' ? [1, 1, 1] : state.brush === 'slab' ? [3, 3, 1] : state.brush === 'bar' ? [0, 1, 2].map(k => k === state.barDir ? 3 : 1) : [3, 3, 3];
     const start = anchor.slice(), out = [];
@@ -1857,7 +1872,7 @@
     if (altHeld || e.altKey) {
       if (!pk.remove) return;
       const b = custom.bodies[pk.hitBody], off = b.off;
-      const remCells = brushCells(pk.remove, pk.normal.map(x => -x)).filter(c => b.cubes.has(k3(c)));
+      const remCells = removeCells(pk, b);
       if (!remCells.length) return;
       addGhostCells(remCells, off, ghostMats.remove);
       ghostMesh.visible = true;
@@ -1887,7 +1902,7 @@
     if (remove) {
       if (!pk.remove) return;
       const b = custom.bodies[pk.hitBody];
-      const toDel = brushCells(pk.remove, pk.normal.map(x => -x)).filter(c => b.cubes.has(k3(c)));
+      const toDel = removeCells(pk, b);
       if (!toDel.length) return;
       pushHistory();
       for (const c of toDel) b.cubes.delete(k3(c));
@@ -2023,10 +2038,7 @@
     importFormBtn.hidden = true;
     leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.textContent = T(`${state.panel.a}mm 格子`, `${state.panel.a} mm grid`);
     stageHint.textContent = T('クリックで積む · 右クリック／Alt＋クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click / Alt+click to remove · drag to orbit · Shift+drag to pan');
-    if (!fromEditor && !custom.bodies.length && !custom.history.length) {
-      custom.bodies = [{ cubes: new Set(brushCells([0, 0, 0], [0, 0, 1]).map(k3)), off: [0, 0, 0], locked: false, base: null }];
-      custom.name = '';
-    }
+    if (!fromEditor && !custom.bodies.length && !custom.history.length) custom.name = '';   // start from an empty ground
     formNameInput.value = custom.name || ''; updateHistoryBtns();
     let ext = [4.8, 3.0, 4.8];
     if (custom.bodies.length) {

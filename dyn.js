@@ -128,7 +128,7 @@
     for (let k = 0; k < nc; k++) {
       const a = ca[k], b = cb[k];
       const meff = Math.min(a < 0 ? Infinity : mass[a] / nCon[a], mass[b] / nCon[b]);
-      kN[k] = kn_a[k] * area[k]; kS[k] = kN[k] * opt.ksRatio;
+      kN[k] = kn_a[k] * area[k] * (opt.kScale || 1); kS[k] = kN[k] * opt.ksRatio;   // kScale < 1: softer contacts, longer time step (quick analysis)
       cN[k] = 2 * opt.xi * Math.sqrt(kN[k] * meff); cS[k] = 2 * opt.xi * Math.sqrt(kS[k] * meff);
       const ax = cax[k];
       for (const [body, r] of [[a, ra], [b, rb]]) {

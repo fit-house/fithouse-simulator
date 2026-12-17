@@ -667,7 +667,7 @@
     if (!current || !current.parts || !current.parts.length) return;
     anaErr = null;
     const parts = current.parts, sig = partsSig(parts), key = anaKeyOf(parts), panel = [state.panel.a, state.panel.t], pkey = panelKey();
-    const needStatic = !staticReady(), rec = state.rec;
+    const needStatic = fine && !staticReady(), rec = state.rec;   // the static limit is part of the detailed analysis only
     const quakeMsg = { type: 'quake', parts, panel, mu: state.friction, muG: muGNow(), mat: { clear: state.clear / 1000, screwsPerPair: state.screws }, rec, angle: state.direction, sub: fine ? FINE_SUB : 0, prelim: !fine };
     const demQ = LEVELS.filter(L => fine ? !isFine(rec, L.I) : !quakeResult(rec, L.I)).map(L => ({ L, cond: condKey(rec, L.I) })).reverse();   // strongest first: they run longest
     if (!needStatic && !demQ.length) return;
@@ -753,7 +753,7 @@
     const has = !!(current && current.parts && current.parts.length);
     if (ana && (!has || partsSig(current.parts) !== ana.sig || panelKey() !== ana.pkey)) cancelAnalysis();   // the form changed: stop
     anaBox.hidden = !has; if (!has) return;
-    const sr = staticReady(), prelimDone = sr && quakeReady(), allFine = sr && fineDone();
+    const sr = staticReady(), prelimDone = quakeReady(), allFine = sr && fineDone();
     const L1 = T('仮解析（速い）', 'Quick analysis'), L2 = T('本解析（精密）', 'Detailed analysis');
     anaFineWarn.hidden = allFine;
     anaFineWarnText.textContent = T('本解析は時間がかかります（形により数分〜1時間以上）。計算中はパソコンのCPUをほぼすべて使うため、ほかの作業が重くなったりファンが回ったりします。ノートパソコンは電源につないで実行してください。',
@@ -778,7 +778,7 @@
     const err = anaErr ? T('解析できませんでした：', 'The analysis failed: ') + anaErr : '';
     if (allFine) { anaNote.textContent = err; showBasis(true); }
     else if (prelimDone) {
-      anaNote.textContent = err || T('表の結果は仮解析（速さ重視）です。震度の判定の目安には使えますが、ずれ量などの数値は本解析と数十%違うことがあります。', 'The table shows the quick analysis. It is a guide to the grades; values such as the slip can differ from the detailed analysis by tens of percent.');
+      anaNote.textContent = err || T('表の結果は仮解析（速さ重視の大まかな計算）です。判定が1段階厳しめに出ることがあり、ずれ量などの数値は本解析と大きく違うことがあります。ゆっくり押したときの限界（参考）は本解析で計算します。', 'The table shows the quick analysis (a rough, fast calculation). A grade may come out one step worse, and values such as the slip can differ a lot from the detailed analysis. The slow-push limit (reference) is computed by the detailed analysis.');
       showBasis(true);
     } else { anaNote.textContent = err; showBasis(false); }
   }
@@ -801,8 +801,8 @@
     const gkTxt = gk === 'fixed' ? T('基礎に固定', 'anchored') : T(`地面の摩擦${gVal(gk).toFixed(1)}`, `ground friction ${gVal(gk).toFixed(1)}`);
     const gradeSym = ['○', '△', '▲', '×'];
     const nFine = LEVELS.filter(L => isFine(state.rec, L.I)).length;
-    const stageTxt = nFine === LEVELS.length ? '本解析' : nFine ? `本解析 ${nFine}／${LEVELS.length} 震度、残りは仮解析（ギャラリーの事前計算は30秒・時間刻み0.5）` : '仮解析（ギャラリーの事前計算は30秒・時間刻み0.5）';
-    const stageTxtEn = nFine === LEVELS.length ? 'detailed analysis' : nFine ? `detailed for ${nFine} of ${LEVELS.length} intensities, quick for the rest (gallery forms are precomputed over 30 s at 0.5)` : 'quick analysis (gallery forms are precomputed over 30 s at 0.5)';
+    const stageTxt = nFine === LEVELS.length ? '本解析' : nFine ? `本解析 ${nFine}／${LEVELS.length} 震度、残りは仮解析` : '仮解析（ギャラリーの3つの形は、本来の硬さ・30秒で事前計算した値）';
+    const stageTxtEn = nFine === LEVELS.length ? 'detailed analysis' : nFine ? `detailed for ${nFine} of ${LEVELS.length} intensities, quick for the rest` : 'quick analysis (the three gallery forms show values precomputed at the real stiffness over 30 s)';
     const rows = LEVELS.map(L => { const r = quakeResult(state.rec, L.I); return `<tr><td>${esc(L.label)}</td><td>${Math.round(rec.pgaH * sc(L))} / ${Math.round((rec.pgaV || 0) * sc(L))}</td><td title="${r ? esc(GRADES[r.grade].label) : ''}">${r ? gradeSym[r.grade] : '—'}</td><td>${r ? r.joint.toFixed(1) : '—'}</td><td>${r ? Math.round(r.slide) : '—'}</td></tr>`; }).join('');
     const cond = T(`${state.fixed ? '基礎に固定' : `地面に置いただけ（地面の摩擦${state.ground.toFixed(1)}）`}、パネルどうしの摩擦${state.friction.toFixed(2)}、揺れの向き${state.direction}°、すき間 各面${state.clear}mm、ビス${state.screws ? '各接合1本' : 'なし'}`,
       `${state.fixed ? 'anchored' : `resting on the ground (ground friction ${state.ground.toFixed(1)})`}, panel friction ${state.friction.toFixed(2)}, direction ${state.direction}°, play ${state.clear} mm per face, ${state.screws ? 'one screw per joint' : 'no screws'}`);
@@ -812,7 +812,7 @@
       <p>Slow push (static limit): ${f2(lamMin)} × weight in the weakest direction (${esc(gkTxt)}), ${f2(fixedLambda())} when anchored.</p>
       <h4>1. Shaking over time (judgement)</h4><ul>
         <li>Method: discrete element method (DEM). Every panel is a rigid body with 6 degrees of freedom; the finger joints touch through contact points with springs, damping and Coulomb friction (static/kinetic 0.75). The ground motion is applied as inertial forces for 30 s.</li>
-        <li>Two stages: the quick analysis puts contact points only at the corners of each contact patch, computes the first 20 s of the record (all peaks of the standard motion and 95% of its energy) with a time step of 0.8 of the stability limit, and stops 1 s after a collapse. The detailed analysis puts them on a 3×3 grid on every contact face (about 8× the points) and computes all 30 s at 0.5 of the limit (10–20× the time). Checked on two forms and seven conditions: the detailed analysis stays within 10% of the finest run (4×4) in maximum slip, and both stages gave the same grades. At small intensities the quick analysis underestimates the slip (by up to about half). Results in this table: ${stageTxtEn}.</li>
+        <li>Two stages: the quick analysis is a rough calculation meant to finish in seconds. It puts contact points only at the corners of each contact patch, makes the contact springs 1/10 as stiff to allow a longer time step (0.8 of the stability limit), computes only the first 12 s of the record (the peak is at 5.6 s) and stops 1 s after a collapse; it does not compute the slow-push limit. On two forms and seven conditions its grade matched the detailed analysis in six and was one step worse in one. The detailed analysis puts contact points on a 3×3 grid on every contact face (about 8×), keeps the real stiffness, computes all 30 s at 0.5 of the limit and also computes the slow-push limit; it stays within 10% of the finest run (4×4) in maximum slip. Results in this table: ${stageTxtEn}.</li>
         <li>Panel: structural insulated panel, 12 mm OSB skins (density 640 kg/m³, JAS structural panel; in-plane E 3.5 GPa and strength 15 MPa after EN 12369-1 OSB/3) on an EPS 100 core (20 kg/m³; compressive stress at 10 % ≥ 100 kPa, EN 13163). Faces bear on the EPS, which yields at 0.85 × CS(10) and is crushed permanently; edges bear on the OSB.</li>
         <li>Friction: panel to panel ${state.friction.toFixed(2)} (default 0.40, wood on wood); ground ${state.fixed ? 'anchored' : state.ground.toFixed(1)} (default 0.4, timber on concrete, EN 1995-2). Play of ${state.clear} mm per face for hand-cut joints. ${state.screws ? 'One wood screw per joint (Kser after EN 1995-1-1).' : 'No screws: panels are held only by contact and friction.'}</li>
         <li>Grades: ○ No damage – slip between panels under 2 mm; △ Minor – slip over 2 mm or rocking uplift over 5 mm; ▲ Damaged – slip over 10 mm, residual slip over 5 mm, or EPS crushed over 5 mm; × Risk of collapse – a finger joint comes out by more than half the thickness (${tmm / 2} mm). Sliding of the whole form on the ground is reported separately.</li>
@@ -831,7 +831,7 @@
       <p>ゆっくり押したときの限界：最も弱い向きで自重の ${f2(lamMin)} 倍（${esc(gkTxt)}）、基礎に固定すると ${f2(fixedLambda())} 倍。</p>
       <h4>1. 地震の揺れ（判定に使う計算）</h4><ul>
         <li>方法：個別要素法（DEM）。パネル1枚ずつを6自由度の剛体とし、ほぞの接触点にばね・減衰・クーロン摩擦（動摩擦は静摩擦の0.75倍）を置いて、30秒間の地面の揺れを慣性力として与えます。</li>
-        <li>2段階の解析：仮解析は速さ重視で、接触面の角だけに接触点を置き、揺れの最初の20秒（標準の揺れの最大値はすべてこの中、エネルギーの95%）を、安定限界の0.8倍の時間刻みで計算し、倒壊したら1秒後で止めます。本解析は正確さ重視で、接触面を3×3に分けた格子点に接触点を置き（約8倍）、30秒すべてを0.5倍の時間刻みで計算します（時間は仮解析の10〜20倍）。2つの形・7条件で、本解析と最も細かい計算（4×4）の差は最大ずれで10%以内、震度の判定は仮解析・本解析とも一致しました。小さい揺れでは仮解析のずれ量が少なめに出ます（最大で約5割）。この表の結果：${stageTxt}。</li>
+        <li>2段階の解析：仮解析は数秒で終わることを優先した大まかな計算で、接触点は接触面の角だけ、接触のばねを1/10の硬さにして時間刻みを大きくし（安定限界の0.8倍）、揺れの最初の12秒（最大の揺れは5.6秒）だけを計算し、倒壊したら1秒後で止めます。ゆっくり押したときの限界は計算しません。2つの形・7条件で、判定は6条件で本解析と一致、1条件で1段階厳しめでした。本解析は正確さ重視で、接触面を3×3に分けた格子点に接触点を置き（約8倍）、本来の硬さで30秒すべてを0.5倍の時間刻みで計算し、ゆっくり押したときの限界も計算します。本解析と最も細かい計算（4×4）の差は最大ずれで10%以内でした。この表の結果：${stageTxt}。</li>
         <li>パネル：OSB 12mm（密度640kg/m³、JAS構造用パネル。面内のヤング係数3.5GPa・強さ15MPaはEN 12369-1 OSB/3による）で EPS100（密度20kg/m³、10%圧縮応力100kPa以上、EN 13163）を挟んだ断熱パネル。面どうしの接触はEPSが受け、0.85×CS(10)で降伏してつぶれが残ります。小口どうしはOSBが受けます。</li>
         <li>摩擦：パネルどうし ${state.friction.toFixed(2)}（既定0.40、木どうし）、地面 ${state.fixed ? '固定' : state.ground.toFixed(1)}（既定0.4、木とコンクリート、EN 1995-2）。手加工のほぞを想定し、各面 ${state.clear}mm のすき間。${state.screws ? '各接合にビス1本（すべり係数はEN 1995-1-1による）。' : 'ビスなし：接触と摩擦だけで留まります。'}</li>
         <li>判定：○無被害＝パネルどうしのずれ2mm未満／△軽微＝ずれ2mm超、または浮き上がり5mm超／▲損傷＝ずれ10mm超、揺れのあとに残るずれ5mm超、またはEPSのつぶれ5mm超／×倒壊の恐れ＝ほぞが厚みの半分（${tmm / 2}mm）以上外れる。形全体が地面を滑る量は別に表示します。</li>
@@ -1146,7 +1146,7 @@
     const computing = !!(p && p.busy && p.busy());
     const lFree = hasParts && p ? p.lambda(state.friction, gkFor(false, state.ground), state.direction) : null;
     const lFix = hasParts ? fixedLambda() : null;
-    const notYet = !hasParts ? '—' : ana ? T('解析中', 'Analysing') : T('未解析', 'Not analysed');
+    const notYet = !hasParts ? '—' : ana && ana.fine ? T('解析中', 'Analysing') : T('本解析で計算', 'Detailed analysis');
     freeVal.textContent = lFree == null ? notYet : fmtL(lFree);
     fixedVal.textContent = lFix == null ? notYet : fmtL(lFix);
     const lam = currentLambda(), hasLam = lam != null && !isNaN(lam), cl = hasLam ? classify(currentMech(), lam) : null;

@@ -587,11 +587,12 @@
       if (!root.FHD) importScripts('dyn.js');
       if (!root.FH_RECORDS) importScripts('records.js');
       const M = Metric(msg.panel[0], msg.panel[1]);
-      // quick (preliminary) analysis: the first 20 s of the record (the peaks of the standard motion all come before it; 95% of
-      // its energy is in), a time step of 0.8 instead of 0.5 of the stability limit, and no motion computed after a collapse.
-      // Checked against the finest run on 7 cases: same grades, about 2.4× faster (verify/convergence_2026-12-17).
-      const PRE = msg.prelim ? { dtFactor: 0.8, dur: 20 } : null;
-      const model = root.FHD.buildModel(msg.parts, M, { mu: msg.mu, mat: msg.mat, sub: msg.sub || 0, dtFactor: PRE ? PRE.dtFactor : undefined });
+      // quick (preliminary) analysis, meant to finish in seconds: contacts 1/10 as stiff (about 3× the time step), a time
+      // step of 0.8 instead of 0.5 of the stability limit, the first 12 s of the record (its peak is at 5.6 s), and no
+      // motion computed after a collapse. On 7 checked cases: 6 same grades, 1 one grade worse (pessimistic), about 15×
+      // faster than the full run (verify/convergence_2026-12-17, results5.jsonl).
+      const PRE = msg.prelim ? { dtFactor: 0.8, dur: 12, kScale: 0.1 } : null;
+      const model = root.FHD.buildModel(msg.parts, M, { mu: msg.mu, mat: msg.mat, sub: msg.sub || 0, dtFactor: PRE ? PRE.dtFactor : undefined, kScale: PRE ? PRE.kScale : undefined });
       const raw = root.FH_RECORDS.find(r => r.key === msg.rec);
       const rec = Object.assign({}, raw, { ns: decodeI16(raw.ns), ew: decodeI16(raw.ew), ud: decodeI16(raw.ud) });
       const ground = root.FHD.groundFn(rec, msg.I, msg.angle || 0, true);

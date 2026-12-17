@@ -587,11 +587,15 @@
       if (!root.FHD) importScripts('dyn.js');
       if (!root.FH_RECORDS) importScripts('records.js');
       const M = Metric(msg.panel[0], msg.panel[1]);
-      const model = root.FHD.buildModel(msg.parts, M, { mu: msg.mu, mat: msg.mat, sub: msg.sub || 0 });
+      // quick (preliminary) analysis: the first 20 s of the record (the peaks of the standard motion all come before it; 95% of
+      // its energy is in), a time step of 0.8 instead of 0.5 of the stability limit, and no motion computed after a collapse.
+      // Checked against the finest run on 7 cases: same grades, about 2.4× faster (verify/convergence_2026-12-17).
+      const PRE = msg.prelim ? { dtFactor: 0.8, dur: 20 } : null;
+      const model = root.FHD.buildModel(msg.parts, M, { mu: msg.mu, mat: msg.mat, sub: msg.sub || 0, dtFactor: PRE ? PRE.dtFactor : undefined });
       const raw = root.FH_RECORDS.find(r => r.key === msg.rec);
       const rec = Object.assign({}, raw, { ns: decodeI16(raw.ns), ew: decodeI16(raw.ew), ud: decodeI16(raw.ud) });
       const ground = root.FHD.groundFn(rec, msg.I, msg.angle || 0, true);
-      root.postMessage({ id: msg.id, type: 'progress', kind: 'init', com: Array.from(model.com), n: model.n, nc: model.nc, dur: rec.dur, dt: model.dt,
+      root.postMessage({ id: msg.id, type: 'progress', kind: 'init', com: Array.from(model.com), n: model.n, nc: model.nc, dur: PRE ? Math.min(rec.dur, PRE.dur) : rec.dur, dt: model.dt,
         mass: Array.from(model.mass).reduce((a, b) => a + b, 0) });
       let bt = [], bf = [], br = [];
       const flush = () => {
@@ -601,7 +605,7 @@
         root.postMessage({ id: msg.id, type: 'progress', kind: 'frames', t: bt, f: F, rel: R }, [F.buffer, R.buffer]);
         bt = []; bf = []; br = [];
       };
-      const r = root.FHD.simulate(model, ground, rec.dur, { muG: msg.muG, fps: 25, runToEnd: !msg.noFrames,
+      const r = root.FHD.simulate(model, ground, PRE ? Math.min(rec.dur, PRE.dur) : rec.dur, { muG: msg.muG, fps: 25, runToEnd: !msg.noFrames && !PRE,
         onFrame: msg.noFrames ? null : (t, f, rel) => { bt.push(t); bf.push(f); br.push(Uint8Array.from(rel, x => Math.min(255, Math.round(x * 1000)))); if (bt.length >= 12) flush(); },
         onProgress: p => root.postMessage({ id: msg.id, type: 'progress', kind: 'p', p }) });
       flush();

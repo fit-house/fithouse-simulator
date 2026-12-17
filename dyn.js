@@ -52,7 +52,7 @@
     const mat = Object.assign({}, MAT, opt.mat || {});
     const tP = M.t / 1000, tOSB = Math.min(tP, 2 * mat.tO), tE = Math.max(0.001, tP - tOSB), fO = tOSB / tP;
     if (opt.rho == null) opt.rho = (tOSB * mat.rhoO + Math.max(0, tP - tOSB) * mat.rhoE) / tP;
-    const cm = FH.contactModel(parts, M);
+    const cm = FH.contactModel(parts, M, opt.sub || 0);
     const n = parts.length;
     const nAx = parts.map(p => { const u = p.slice(0, 3), v = p.slice(3, 6); const w = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; return w[0] ? 0 : w[1] ? 1 : 2; });
     const mass = new Float64Array(n), com = new Float64Array(3 * n), I0 = new Float64Array(9 * n), I0inv = new Float64Array(9 * n);

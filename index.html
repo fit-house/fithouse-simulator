@@ -1,8 +1,3 @@
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FitHouse 構造シミュレーター</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -942,6 +937,8 @@
   .grade-table .gc.g0 { background: #73c575; } .grade-table .gc.g1 { background: #a9c95a; } .grade-table .gc.g2 { background: #e59a24; } .grade-table .gc.g3 { background: #eb4721; }
   .grade-table .gc.na { color: var(--ink-muted); }
   .grade-table .gc.sel { outline: 2px solid var(--ink-primary); outline-offset: 1px; }
+  .grade-table .gc { position: relative; }
+  .grade-table .gc.fine::after { content: ''; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
   .static-box summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ink-caption); padding: 4px 0 8px; }
   .static-box[open] summary { color: var(--ink-primary); }
   .stage-title-pill .help-btn { margin-left: 8px; }
@@ -991,8 +988,8 @@
   .note-more summary:hover { color: var(--ink-primary); }
   .note-more > div { margin-top: 6px; }
 </style>
-</head>
-<body>
+
+
 
   <!-- Top App Bar -->
   <header class="topbar">
@@ -1368,5 +1365,3 @@
 <script src="order.js"></script>
 <script src="dyn.js"></script>
 <script src="app.js"></script>
-</body>
-</html>

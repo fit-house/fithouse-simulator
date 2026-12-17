@@ -131,9 +131,24 @@
     return lo.slice(0, -1).concat(hi.slice(0, -1));
   }
 
-  function contactModel(parts, metric) {
+  // sub = 0: one point at each corner of the convex hull of every contact patch (fast; the preliminary analysis).
+  // sub = s > 0: every cell face of a patch is cut into s×s pieces with a point at each corner, the area shared out evenly
+  // (the detailed analysis; converged within the stick-slip scatter at s = 3, see verify/convergence_2026-12-17).
+  function subPts(pts, a, b, ax, c, o, rects, s) {
+    const acc = new Map();
+    for (const [u0, u1, v0, v1] of rects) {
+      const dA = (u1 - u0) * (v1 - v0) / (s * s) / 4;
+      for (let i = 0; i < s; i++) for (let j = 0; j < s; j++) for (let di = 0; di < 2; di++) for (let dj = 0; dj < 2; dj++) {
+        const u = u0 + (u1 - u0) * (i + di) / s, v = v0 + (v1 - v0) * (j + dj) / s, k = Math.round(u * 1e5) + ',' + Math.round(v * 1e5);
+        const e = acc.get(k); if (e) e[2] += dA; else acc.set(k, [u, v, dA]);
+      }
+    }
+    for (const [u, v, A] of acc.values()) { const P = [0, 0, 0]; P[ax] = c; P[o[0]] = u; P[o[1]] = v; pts.push([a, b, ax, P, A]); }
+  }
+
+  function contactModel(parts, metric, sub) {
     const M = metric || Metric(600, 100);
-    if (needsRefined(parts, M)) return contactModelRefined(parts, M);
+    if (needsRefined(parts, M)) return contactModelRefined(parts, M, sub);
     const X = c => M.X(c);
     const cells = parts.map(partCells);
     const owner = new Map(); let zmin = 1e9;
@@ -185,6 +200,7 @@
         }
         const corners = []; let area = 0;
         for (const p of comp) { area += (X(p[0]+1) - X(p[0])) * (X(p[1]+1) - X(p[1])) / 1e6; for (const dx of [0, 1]) for (const dy of [0, 1]) corners.push([X(p[0]+dx) / 1000, X(p[1]+dy) / 1000]); }
+        if (sub) { subPts(pts, a, b, ax, X(coord) / 1000, o, comp.map(p => [X(p[0]) / 1000, X(p[0]+1) / 1000, X(p[1]) / 1000, X(p[1]+1) / 1000]), sub); continue; }
         const H = hull(corners);
         for (const [x, y] of H) { const P = [0, 0, 0]; P[ax] = X(coord) / 1000; P[o[0]] = x; P[o[1]] = y; pts.push([a, b, ax, P, area / H.length]); }
       }
@@ -192,7 +208,7 @@
     return { nb: parts.length, pts, com, m };
   }
 
-  function contactModelRefined(parts, M) {
+  function contactModelRefined(parts, M, sub) {
     const { boxes, br, idx, r6 } = refinedGrid(parts, M);
     const nb = parts.length, com = parts.map(() => [0, 0, 0]), vol = parts.map(() => 0);
     const owner = new Map(); let zmin = 1e9;
@@ -228,6 +244,7 @@
         }
         const corners = []; let area = 0;
         for (const p of comp) { area += (br[o[0]][p[0] + 1] - br[o[0]][p[0]]) * (br[o[1]][p[1] + 1] - br[o[1]][p[1]]) / 1e6; for (const dx of [0, 1]) for (const dy of [0, 1]) corners.push([br[o[0]][p[0] + dx] / 1000, br[o[1]][p[1] + dy] / 1000]); }
+        if (sub) { subPts(pts, a, b, ax, br[ax][coord] / 1000, o, comp.map(p => [br[o[0]][p[0]] / 1000, br[o[0]][p[0]+1] / 1000, br[o[1]][p[1]] / 1000, br[o[1]][p[1]+1] / 1000]), sub); continue; }
         const H = hull(corners);
         for (const [X, Y] of H) { const P = [0, 0, 0]; P[ax] = br[ax][coord] / 1000; P[o[0]] = X; P[o[1]] = Y; pts.push([a, b, ax, P, area / H.length]); }
       }
@@ -570,7 +587,7 @@
       if (!root.FHD) importScripts('dyn.js');
       if (!root.FH_RECORDS) importScripts('records.js');
       const M = Metric(msg.panel[0], msg.panel[1]);
-      const model = root.FHD.buildModel(msg.parts, M, { mu: msg.mu, mat: msg.mat });
+      const model = root.FHD.buildModel(msg.parts, M, { mu: msg.mu, mat: msg.mat, sub: msg.sub || 0 });
       const raw = root.FH_RECORDS.find(r => r.key === msg.rec);
       const rec = Object.assign({}, raw, { ns: decodeI16(raw.ns), ew: decodeI16(raw.ew), ud: decodeI16(raw.ud) });
       const ground = root.FHD.groundFn(rec, msg.I, msg.angle || 0, true);

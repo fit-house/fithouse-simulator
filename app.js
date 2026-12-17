@@ -561,7 +561,9 @@
   const REC_EN = { kobe: ['1995 Southern Hyogo (Great Hanshin) earthquake, M7.3', 'Kobe, JMA Kobe station'], kumamoto: ['2016 Kumamoto earthquake (main shock), M7.3', 'Kasuga, Nishi-ku, Kumamoto (JMA)'],
     noto: ['2024 Noto Peninsula earthquake, M7.6', 'Fugeshi-machi, Wajima (JMA)'], tohoku: ['2011 Tohoku earthquake (Great East Japan earthquake), M9.0', 'Furukawa, Osaki (JMA)'] };
   const recName = r => T(r.name, (REC_EN[r.key] || [r.en])[0]), recSite = r => T(r.site, (REC_EN[r.key] || ['', 'shaped to the Japanese building-code design spectrum'])[1]);
-  const quakeCache = new Map();          // condition key -> result
+  const quakeCache = new Map();          // condition key -> result (preliminary analysis: hull-corner contact points)
+  const fineCache = new Map(), fineReplay = new Map();   // detailed analysis (contact faces cut 3×3): result and frames
+  const FINE_SUB = 3;
   const muGNow = () => state.fixed ? 3.0 : state.ground;
   const condKey = (rec, I) => [current && current.parts ? partsSig(current.parts) : '-', panelKey(), state.friction.toFixed(2), state.fixed ? 'fixed' : state.ground.toFixed(1), state.direction, state.clear.toFixed(2), state.screws, rec, I].join('|');
   const isDefaultSettleCond = () => Math.abs(state.friction - 0.4) <= 1e-6 && !state.fixed && Math.abs(state.ground - 0.4) <= 1e-6 && Math.abs(state.clear - 0.5) <= 1e-6 && state.screws === 0;
@@ -586,7 +588,9 @@
     if (!T || !pk || !isDefaultSettleCond()) return null;
     return T[pk] ? T[pk].settle : null;
   }
-  function quakeResult(rec, I) { return quakeCache.get(condKey(rec, I)) || precomputedQuake(rec, I) || null; }
+  function quakeResult(rec, I) { const k = condKey(rec, I); return fineCache.get(k) || quakeCache.get(k) || precomputedQuake(rec, I) || null; }
+  const isFine = (rec, I) => fineCache.has(condKey(rec, I));
+  const fineDone = () => !!(current && current.parts) && LEVELS.every(L => isFine(state.rec, L.I));
   function maxSafeLevel(rec) {
     const st = settleInfo(); if (st && st.grade === 3) return { text: T('自重で崩れる恐れ', 'May fail under its own weight'), idx: -2 };
     const rs = LEVELS.map(L => quakeResult(rec, L.I));
@@ -657,17 +661,18 @@
     try { await Store.save(f.id, Object.assign({}, f.data, { analysis }), f.owner); } catch (e) { /* view only: kept for this session */ }
   }
   function cancelAnalysis() { if (!ana) return; const r = ana; ana = null; r.cancelled = true; clearInterval(r.timer); r.pools.forEach(p => p.cancel()); }
-  async function runAnalysis() {
+  // fine = false: preliminary analysis (fast); fine = true: detailed analysis of the shaking only (contact faces cut 3×3, about 4–7× the time)
+  async function runAnalysis(fine) {
     if (ana) { cancelAnalysis(); updateUI(); return; }
     if (!current || !current.parts || !current.parts.length) return;
     anaErr = null;
     const parts = current.parts, sig = partsSig(parts), key = anaKeyOf(parts), panel = [state.panel.a, state.panel.t], pkey = panelKey();
-    const needStatic = !staticReady(), rec = state.rec;
-    const quakeMsg = { type: 'quake', parts, panel, mu: state.friction, muG: muGNow(), mat: { clear: state.clear / 1000, screwsPerPair: state.screws }, rec, angle: state.direction };
-    const demQ = LEVELS.filter(L => !quakeResult(rec, L.I)).map(L => ({ L, cond: condKey(rec, L.I) })).reverse();   // strongest first: they run longest
+    const needStatic = !fine && !staticReady(), rec = state.rec;
+    const quakeMsg = { type: 'quake', parts, panel, mu: state.friction, muG: muGNow(), mat: { clear: state.clear / 1000, screwsPerPair: state.screws }, rec, angle: state.direction, sub: fine ? FINE_SUB : 0 };
+    const demQ = LEVELS.filter(L => fine ? !isFine(rec, L.I) : !quakeResult(rec, L.I)).map(L => ({ L, cond: condKey(rec, L.I) })).reverse();   // strongest first: they run longest
     if (!needStatic && !demQ.length) return;
     const WD = 6;            // weight of one shaking run against one LP solve, for the progress bar only
-    const run = { cancelled: false, pools: Array.from({ length: anaWorkers() }, () => makeWorkerPool()), started: performance.now(), sig, pkey, done: 0, partial: new Map(),
+    const run = { fine: !!fine, cancelled: false, pools: Array.from({ length: anaWorkers() }, () => makeWorkerPool()), started: performance.now(), sig, pkey, done: 0, partial: new Map(),
       total: demQ.length * WD + (needStatic ? ANA_GK.length * MUS.length * DIRS.length : 0), err: null };
     ana = run; run.timer = setInterval(renderAna, 250); updateUI();
     const K = ANA_GK.map(() => MUS.map(() => ({})));       // K[ground][friction][direction] = {lam, mech}
@@ -710,7 +715,9 @@
             else if (m.kind === 'p') run.partial.set(cond, Math.max(0, Math.min(1, m.p)) * WD);
           });
           if (run.cancelled) return;
-          run.partial.delete(cond); run.done += WD; fr.result = res; quakeCache.set(cond, res); replayCache.set(cond, fr); updateUI();
+          run.partial.delete(cond); run.done += WD; fr.result = res;
+          if (fine) { res.fine = true; fineCache.set(cond, res); fineReplay.set(cond, fr); } else { quakeCache.set(cond, res); replayCache.set(cond, fr); }
+          updateUI();
         } else {
           const [mi, gi, d] = t.lp; lpBusy++;
           let r; try { r = await pool.call({ type: 'analyze', parts, sig, panel, mu: MUS[mi], muGround: gVal(ANA_GK[gi]), dirs: [d] }); }
@@ -748,15 +755,22 @@
       const fmt = s => s < 90 ? T(`${Math.max(1, Math.ceil(s))}秒`, `${Math.max(1, Math.ceil(s))} s`) : T(`${Math.ceil(s / 60)}分`, `${Math.ceil(s / 60)} min`);
       anaProg.hidden = false; anaBarFill.style.width = (p * 100).toFixed(1) + '%'; anaPct.textContent = Math.floor(p * 100) + '%';
       anaEta.textContent = eta != null ? T(`残り約${fmt(eta)}`, `about ${fmt(eta)} left`) : T('残り時間を見積もっています…', 'Estimating the time left…');
-      anaBtnText.textContent = T('解析をやめる', 'Stop the analysis'); anaBtn.classList.add('shaking'); anaBtn.disabled = false;
-      anaNote.textContent = T('終わった震度から順に下の表に出ます。', 'Intensities appear in the table below as they finish.');
+      anaBtnText.textContent = ana.fine ? T('本解析をやめる', 'Stop the detailed analysis') : T('解析をやめる', 'Stop the analysis'); anaBtn.classList.add('shaking'); anaBtn.disabled = false;
+      anaNote.textContent = ana.fine ? T('終わった震度から順に表の結果が本解析に置き換わります（●の付いた震度）。途中でやめても、終わった震度の結果は残ります。', 'Each intensity in the table is replaced by the detailed result as it finishes (marked ●). Stopping keeps the finished ones.')
+        : T('終わった震度から順に下の表に出ます。', 'Intensities appear in the table below as they finish.');
       return;
     }
     anaBtn.classList.remove('shaking'); anaProg.hidden = true;
     const sr = staticReady(), qr = quakeReady();
-    if (sr && qr) {
-      anaBtnText.textContent = T('解析済み', 'Analysed'); anaBtn.disabled = true;
-      anaNote.textContent = '';
+    if (sr && qr && fineDone()) {
+      anaBtnText.textContent = T('本解析済み', 'Detailed analysis done'); anaBtn.disabled = true;
+      anaNote.textContent = anaErr ? T('解析できませんでした：', 'The analysis failed: ') + anaErr : '';
+      showBasis(true);
+    } else if (sr && qr) {
+      anaBtnText.textContent = T('本解析を始める（精密）', 'Run the detailed analysis'); anaBtn.disabled = false;
+      anaNote.textContent = anaErr ? T('解析できませんでした：', 'The analysis failed: ') + anaErr
+        : T('表の結果は仮解析（速さ重視）です。本解析は接触点を約8倍に増やして地震の揺れを計算し直します。時間は仮解析の4〜7倍ほどかかります。震度の判定は仮解析でもほぼ変わりませんが、小さい揺れでのずれ量は仮解析が少なめに出ます。',
+          'The table shows the preliminary (fast) analysis. The detailed analysis recomputes the shaking with about 8× as many contact points and takes about 4–7× as long. The grades rarely change, but at small intensities the preliminary analysis underestimates the slip.');
       showBasis(true);
     } else {
       showBasis(false);
@@ -766,7 +780,7 @@
         : '';
     }
   }
-  anaBtn.addEventListener('click', runAnalysis);
+  anaBtn.addEventListener('click', () => runAnalysis(!ana && staticReady() && quakeReady()));
 
   // ---- “解析の根拠と指標”: what the analysis did, the standards and values it rests on, and this form's results
   const anaBasis = $('anaBasis'), anaBasisBody = $('anaBasisBody');
@@ -783,6 +797,9 @@
     const f2 = v => v == null ? '—' : v.toFixed(2);
     const gkTxt = gk === 'fixed' ? T('基礎に固定', 'anchored') : T(`地面の摩擦${gVal(gk).toFixed(1)}`, `ground friction ${gVal(gk).toFixed(1)}`);
     const gradeSym = ['○', '△', '▲', '×'];
+    const nFine = LEVELS.filter(L => isFine(state.rec, L.I)).length;
+    const stageTxt = nFine === LEVELS.length ? '本解析' : nFine ? `本解析 ${nFine}／${LEVELS.length} 震度、残りは仮解析` : '仮解析';
+    const stageTxtEn = nFine === LEVELS.length ? 'detailed analysis' : nFine ? `detailed for ${nFine} of ${LEVELS.length} intensities, preliminary for the rest` : 'preliminary analysis';
     const rows = LEVELS.map(L => { const r = quakeResult(state.rec, L.I); return `<tr><td>${esc(L.label)}</td><td>${Math.round(rec.pgaH * sc(L))} / ${Math.round((rec.pgaV || 0) * sc(L))}</td><td title="${r ? esc(GRADES[r.grade].label) : ''}">${r ? gradeSym[r.grade] : '—'}</td><td>${r ? r.joint.toFixed(1) : '—'}</td><td>${r ? Math.round(r.slide) : '—'}</td></tr>`; }).join('');
     const cond = T(`${state.fixed ? '基礎に固定' : `地面に置いただけ（地面の摩擦${state.ground.toFixed(1)}）`}、パネルどうしの摩擦${state.friction.toFixed(2)}、揺れの向き${state.direction}°、すき間 各面${state.clear}mm、ビス${state.screws ? '各接合1本' : 'なし'}`,
       `${state.fixed ? 'anchored' : `resting on the ground (ground friction ${state.ground.toFixed(1)})`}, panel friction ${state.friction.toFixed(2)}, direction ${state.direction}°, play ${state.clear} mm per face, ${state.screws ? 'one screw per joint' : 'no screws'}`);
@@ -792,6 +809,7 @@
       <p>Slow push (static limit): ${f2(lamMin)} × weight in the weakest direction (${esc(gkTxt)}), ${f2(fixedLambda())} when anchored.</p>
       <h4>1. Shaking over time (judgement)</h4><ul>
         <li>Method: discrete element method (DEM). Every panel is a rigid body with 6 degrees of freedom; the finger joints touch through contact points with springs, damping and Coulomb friction (static/kinetic 0.75). The ground motion is applied as inertial forces for 30 s.</li>
+        <li>Two stages: the preliminary analysis puts contact points only at the corners of each contact patch (fast); the detailed analysis puts them on a 3×3 grid on every contact face (accurate; about 8× the points and 4–7× the time). Checked on two forms and seven conditions: the detailed analysis stays within 10% of the finest run (4×4) in maximum slip, and the grade was the same at every refinement. At small intensities the preliminary analysis underestimates the slip (by up to about 40%). Results in this table: ${stageTxtEn}.</li>
         <li>Panel: structural insulated panel, 12 mm OSB skins (density 640 kg/m³, JAS structural panel; in-plane E 3.5 GPa and strength 15 MPa after EN 12369-1 OSB/3) on an EPS 100 core (20 kg/m³; compressive stress at 10 % ≥ 100 kPa, EN 13163). Faces bear on the EPS, which yields at 0.85 × CS(10) and is crushed permanently; edges bear on the OSB.</li>
         <li>Friction: panel to panel ${state.friction.toFixed(2)} (default 0.40, wood on wood); ground ${state.fixed ? 'anchored' : state.ground.toFixed(1)} (default 0.4, timber on concrete, EN 1995-2). Play of ${state.clear} mm per face for hand-cut joints. ${state.screws ? 'One wood screw per joint (Kser after EN 1995-1-1).' : 'No screws: panels are held only by contact and friction.'}</li>
         <li>Grades: ○ No damage – slip between panels under 2 mm; △ Minor – slip over 2 mm or rocking uplift over 5 mm; ▲ Damaged – slip over 10 mm, residual slip over 5 mm, or EPS crushed over 5 mm; × Risk of collapse – a finger joint comes out by more than half the thickness (${tmm / 2} mm). Sliding of the whole form on the ground is reported separately.</li>
@@ -810,6 +828,7 @@
       <p>ゆっくり押したときの限界：最も弱い向きで自重の ${f2(lamMin)} 倍（${esc(gkTxt)}）、基礎に固定すると ${f2(fixedLambda())} 倍。</p>
       <h4>1. 地震の揺れ（判定に使う計算）</h4><ul>
         <li>方法：個別要素法（DEM）。パネル1枚ずつを6自由度の剛体とし、ほぞの接触点にばね・減衰・クーロン摩擦（動摩擦は静摩擦の0.75倍）を置いて、30秒間の地面の揺れを慣性力として与えます。</li>
+        <li>2段階の解析：仮解析は接触面の角だけに接触点を置く速さ重視の計算、本解析は接触面を3×3に分けた格子点に置く正確さ重視の計算（接触点は約8倍、時間は4〜7倍）。2つの形・7条件で収束を確かめ、本解析と最も細かい計算（4×4）の差は最大ずれで10%以内、震度の判定はすべての細かさで一致しました。小さい揺れでは仮解析のずれ量が少なめに出ます（最大で約4割）。この表の結果：${stageTxt}。</li>
         <li>パネル：OSB 12mm（密度640kg/m³、JAS構造用パネル。面内のヤング係数3.5GPa・強さ15MPaはEN 12369-1 OSB/3による）で EPS100（密度20kg/m³、10%圧縮応力100kPa以上、EN 13163）を挟んだ断熱パネル。面どうしの接触はEPSが受け、0.85×CS(10)で降伏してつぶれが残ります。小口どうしはOSBが受けます。</li>
         <li>摩擦：パネルどうし ${state.friction.toFixed(2)}（既定0.40、木どうし）、地面 ${state.fixed ? '固定' : state.ground.toFixed(1)}（既定0.4、木とコンクリート、EN 1995-2）。手加工のほぞを想定し、各面 ${state.clear}mm のすき間。${state.screws ? '各接合にビス1本（すべり係数はEN 1995-1-1による）。' : 'ビスなし：接触と摩擦だけで留まります。'}</li>
         <li>判定：○無被害＝パネルどうしのずれ2mm未満／△軽微＝ずれ2mm超、または浮き上がり5mm超／▲損傷＝ずれ10mm超、揺れのあとに残るずれ5mm超、またはEPSのつぶれ5mm超／×倒壊の恐れ＝ほぞが厚みの半分（${tmm / 2}mm）以上外れる。形全体が地面を滑る量は別に表示します。</li>
@@ -845,7 +864,7 @@
   function startQuake() {
     if (!current || !current.parts || !current.parts.length) return;
     stopQuake(); stopBuildPlay(); state.buildStep = current.parts.length; state.levelOff = false;
-    const L = LEVELS[state.level], cond = condKey(state.rec, L.I), rp = replayCache.get(cond);
+    const L = LEVELS[state.level], cond = condKey(state.rec, L.I), rp = fineReplay.get(cond) || replayCache.get(cond);
     if (rp) {               // analysed already: play it back without computing
       Object.assign(Q, { cond, dur: rp.dur, started: performance.now(), playing: true, playT: 0, com: rp.com, n: rp.n, nc: rp.nc, dt: rp.dt, done: true, result: rp.result });
       Q.t = rp.t.slice(); Q.f = rp.f.slice(); Q.rel = rp.rel.slice();
@@ -1034,7 +1053,8 @@
       add('gr', shortRec(r), r.name);
       LEVELS.forEach((L, i) => {
         const res = quakeResult(r.key, L.I), c = add('gc', res ? ['○', '△', '▲', '×'][res.grade] : '·', res ? GRADES[res.grade].label + T(`（ずれ最大 ${res.joint.toFixed(1)}mm）`, ` (max slip ${res.joint.toFixed(1)} mm)`) : T('未計算：押すと選んで「シミュレーション再生」で計算できます', 'Not computed yet: click to select it, then press “Play simulation”'));
-        c.className = 'gc ' + (res ? 'g' + res.grade : 'na') + (r.key === state.rec && i === state.level && !state.levelOff ? ' sel' : '');
+        c.className = 'gc ' + (res ? 'g' + res.grade : 'na') + (res && res.fine ? ' fine' : '') + (r.key === state.rec && i === state.level && !state.levelOff ? ' sel' : '');
+        if (res) c.title += res.fine ? T('・本解析', ' · detailed analysis') : T('・仮解析', ' · preliminary analysis');
         c.addEventListener('click', () => {
           // the chosen intensity again: back to the plain laid-out form (no result colours); another one: choose it
           if (r.key === state.rec && i === state.level && !state.levelOff) state.levelOff = true;
@@ -1057,7 +1077,7 @@
     const hasParts = !!(current && current.parts && current.parts.length);
     renderChips(); renderGradeTable();
     const L = LEVELS[state.level], rec = recOf(state.rec);
-    const res = hasParts ? (Q.cond === condKey(state.rec, L.I) && Q.result ? Q.result : quakeResult(state.rec, L.I)) : null;
+    const qres = hasParts ? quakeResult(state.rec, L.I) : null, res = hasParts ? (qres && qres.fine ? qres : Q.cond === condKey(state.rec, L.I) && Q.result ? Q.result : qres) : null;
     // badge = result for the chosen record and intensity
     if (!hasParts) { verdictBadge.textContent = '—'; verdictBadge.style.background = '#999999'; }
     else if (Q.job) { verdictBadge.textContent = T('計算中', 'Computing'); verdictBadge.style.background = '#999999'; }
@@ -1115,7 +1135,7 @@
     massVal.innerHTML = hc ? `${(hc.mass / 1000).toFixed(1)}<span>t</span>` : '—';
     // shake button
     if (Q.job) { shakeBtnText.textContent = T('計算をやめる', 'Stop calculation'); shakeBtn.classList.add('shaking'); }
-    else { shakeBtn.classList.remove('shaking'); shakeBtnText.textContent = Q.cond === condKey(state.rec, L.I) && Q.t.length ? T('もう一度再生', 'Play again') : replayCache.has(condKey(state.rec, L.I)) ? T('シミュレーション再生', 'Play simulation') : T('シミュレーション再生', 'Play simulation'); }
+    else { shakeBtn.classList.remove('shaking'); shakeBtnText.textContent = Q.cond === condKey(state.rec, L.I) && Q.t.length ? T('もう一度再生', 'Play again') : (fineReplay.has(condKey(state.rec, L.I)) || replayCache.has(condKey(state.rec, L.I))) ? T('シミュレーション再生', 'Play simulation') : T('シミュレーション再生', 'Play simulation'); }
     shakeBtn.disabled = !hasParts;
     if (!batch) { const allKnown = hasParts && LEVELS.every(L2 => quakeResult(state.rec, L2.I)); batchBtn.disabled = !hasParts || allKnown; batchBtn.textContent = allKnown ? T('全部の震度を計算済み', 'All intensities computed') : batchLabel(); }
     // static reference

@@ -2268,7 +2268,50 @@
     $('rotateTitle').textContent = T('スマホを横向きにしてください', 'Turn your phone sideways');
     $('rotateSub').textContent = T('FitHouse 構造シミュレーターは横画面で操作します。', 'The FitHouse structural simulator works in landscape.');
     $('touchAddChip').textContent = T('積む', 'Add'); $('touchRemChip').textContent = T('取る', 'Remove');
+    if (window.__fsSync) window.__fsSync();
   }
+  // ---- full screen (phone). Android: Fullscreen API + landscape lock. iPhone Safari has no Fullscreen API for pages,
+  //      so the button explains "Add to Home Screen" (manifest display: fullscreen / apple-mobile-web-app-capable).
+  (function initFullscreen() {
+    const de = document.documentElement, fsBtn = $('fsBtn'), tip = $('fsTip');
+    if (!fsBtn) return;
+    const standalone = navigator.standalone === true || (window.matchMedia && (matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches));
+    if (standalone) de.classList.add('standalone');
+    const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+    const canFs = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled) && !!(de.requestFullscreen || de.webkitRequestFullscreen);
+    const isIOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const sync = () => {
+      const on = !!fsEl(); de.classList.toggle('is-fs', on);
+      fsBtn.setAttribute('aria-pressed', String(on));
+      const lbl = on ? T('全画面を終了', 'Exit full screen') : T('全画面表示', 'Full screen');
+      fsBtn.title = lbl; fsBtn.setAttribute('aria-label', lbl);
+      setTimeout(resizeViewport, 60);
+    };
+    const showTip = () => {
+      $('fsTipTitle').textContent = T('全画面で使うには', 'Using full screen');
+      $('fsTipBody').textContent = isIOS
+        ? T('iPhone の Safari では、ページから全画面に切り替えられません。共有ボタン（□↑）→「ホーム画面に追加」を選び、ホーム画面のアイコンから開くと、アドレスバーのない全画面で使えます。',
+            'Safari on iPhone does not let a page switch to full screen. Tap Share (□↑) → "Add to Home Screen", then open the app from its icon to use it full screen without the address bar.')
+        : T('このブラウザでは全画面に切り替えられませんでした。ブラウザのメニューから「ホーム画面に追加」（アプリをインストール）を選び、アイコンから開くと全画面で使えます。',
+            'This browser could not switch to full screen. Choose "Add to Home screen" (Install app) from the browser menu and open it from the icon to use it full screen.');
+      $('fsTipClose').textContent = T('閉じる', 'Close');
+      tip.hidden = false;
+    };
+    $('fsTipClose').addEventListener('click', () => { tip.hidden = true; });
+    tip.addEventListener('click', e => { if (e.target === tip) tip.hidden = true; });
+    fsBtn.addEventListener('click', async () => {
+      if (fsEl()) { try { await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen()); } catch (e) {} return; }
+      if (!canFs()) { showTip(); return; }
+      try {
+        const r = de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen();
+        if (r && r.then) await r;
+        try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) {}
+      } catch (e) { showTip(); }
+    });
+    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('webkitfullscreenchange', sync);
+    window.__fsSync = sync;
+  })();
   modeGalleryBtn.addEventListener('click', () => { if (state.mode !== 'gallery') enterGallery(); });
   modeCreateBtn.addEventListener('click', () => { if (state.mode !== 'create') enterCreate(false); });
   const setBrush = br => {

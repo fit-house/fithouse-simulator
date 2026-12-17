@@ -8,6 +8,13 @@
     if (q || t) document.documentElement.classList.add('phone');
   })();
 </script>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FitHouse">
+<meta name="theme-color" content="#f5f3f8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Arimo:wght@400;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
@@ -868,6 +875,19 @@
     }
   }
 
+  /* full screen (phone) */
+  #fsBtn .fs-off { display: none; }
+  html.is-fs #fsBtn .fs-on { display: none; }
+  html.is-fs #fsBtn .fs-off { display: block; }
+  html.phone #fsBtn { width: 30px; padding: 0; justify-content: center; }
+  html.standalone #fsBtn { display: none !important; }
+  html.phone.is-fs body, html.phone.standalone body { padding-top: max(6px, env(safe-area-inset-top)); }
+  .fs-tip { position: fixed; inset: 0; z-index: 110; background: rgba(20, 16, 28, 0.42); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .fs-tip[hidden] { display: none; }
+  .fs-tip-card { background: var(--bg-card, #fff); border-radius: var(--radius-card, 14px); padding: 16px 18px; max-width: 420px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.18); }
+  .fs-tip-card b { font-size: 15px; color: var(--ink-primary); }
+  .fs-tip-card p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--ink-secondary, var(--ink-primary)); }
+  .fs-tip-card .shake-btn { height: 34px; align-self: flex-end; padding: 0 18px; }
   /* ================= Phone, landscape (html.phone) ================= */
   .phone-only { display: none !important; }
   html.phone .phone-only { display: flex !important; }
@@ -956,6 +976,9 @@
   html.phone .sim-actions { padding: 8px 10px; border-top: 1px solid var(--bg-tray); display: grid; grid-template-columns: 1fr 1fr; gap: 6px; flex-shrink: 0; background: var(--bg-card); }
   html.phone .sim-actions .shake-btn { height: 36px; margin: 0; font-size: 12px; gap: 5px; padding: 0 6px; white-space: nowrap; }
   html.phone .sim-actions .shake-btn svg { width: 15px; height: 15px; }
+  html.phone .sim-actions { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  html.phone .sim-actions .shake-btn { min-width: 0; overflow: hidden; }
+  @media (max-width: 760px) { html.phone .sim-actions .shake-btn { font-size: 11px; padding: 0 4px; } html.phone .sim-actions .shake-btn svg { display: none; } }
   html.phone .sim-actions #anaBtn { background: var(--accent); }
   html.phone .sim-actions #anaBtn.shaking { background: var(--ink-muted); }
   html.phone .sim-actions #anaBtn:disabled { background: var(--status-safe-arc); }
@@ -1176,6 +1199,10 @@
         脆弱部
       </button>
       <button class="tool-pill lang-btn" id="langBtn" title="English / 日本語" aria-label="Switch language">EN</button>
+      <button class="tool-pill phone-only" id="fsBtn" title="全画面表示" aria-label="全画面表示" aria-pressed="false">
+        <svg class="fs-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 9 4 4 9 4"/><polyline points="15 4 20 4 20 9"/><polyline points="20 15 20 20 15 20"/><polyline points="9 20 4 20 4 15"/></svg>
+        <svg class="fs-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 4 9 9 4 9"/><polyline points="20 9 15 9 15 4"/><polyline points="15 20 15 15 20 15"/><polyline points="4 15 9 15 9 20"/></svg>
+      </button>
       <button class="tool-pill" id="resetViewBtn" title="視点をリセット" aria-label="視点をリセット">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
@@ -1502,6 +1529,7 @@
 
   </main>
 
+<div class="fs-tip" id="fsTip" hidden role="dialog" aria-modal="true" aria-labelledby="fsTipTitle"><div class="fs-tip-card"><b id="fsTipTitle">全画面で使うには</b><p id="fsTipBody"></p><button class="shake-btn" id="fsTipClose">閉じる</button></div></div>
 <div class="rotate-note" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M8 3h4a4 4 0 0 1 4 4"/><polyline points="14 5 16 7 18 5"/></svg><b id="rotateTitle">スマホを横向きにしてください</b><span id="rotateSub">FitHouse 構造シミュレーターは横画面で操作します。</span></div>
 <div class="help-pop" id="helpPop" role="dialog" aria-modal="false" hidden><button class="help-close" id="helpClose" aria-label="閉じる">×</button><div id="helpBody"></div></div>
 <script src="data.js"></script>

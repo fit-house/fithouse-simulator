@@ -639,7 +639,8 @@
   const anaTable = parts => parts ? anaTables.get(anaKeyOf(parts)) || null : null;
   const anaBox = $('anaBox'), anaBtn = $('anaBtn'), anaBtnText = $('anaBtnText'), anaProg = $('anaProg'), anaBarFill = $('anaBarFill'), anaPct = $('anaPct'), anaEta = $('anaEta'), anaNote = noteBox($('anaNote'));
   let ana = null, anaErr = null;
-  const anaWorkers = () => Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  const PHONE = document.documentElement.classList.contains('phone');   // phone, landscape: quick analysis only, at most 3 workers
+  const anaWorkers = () => Math.max(1, Math.min(PHONE ? 3 : 8, (navigator.hardwareConcurrency || 4) - 1));
   const presetStatic = () => !!(current && current.sel && state.mode === 'gallery' && presetKey(current.sel) && D.precomputed.includes(panelKey()));
   const staticReady = () => !!(current && current.parts && (presetStatic() || anaTable(current.parts)));
   const quakeReady = () => LEVELS.every(L => quakeResult(state.rec, L.I));
@@ -752,10 +753,10 @@
   function renderAna() {
     const has = !!(current && current.parts && current.parts.length);
     if (ana && (!has || partsSig(current.parts) !== ana.sig || panelKey() !== ana.pkey)) cancelAnalysis();   // the form changed: stop
-    anaBox.hidden = !has; if (!has) return;
+    anaBox.hidden = !has; anaBtn.hidden = !has; if (!has) return;
     const sr = staticReady(), prelimDone = quakeReady(), allFine = sr && fineDone();
-    const L1 = T('仮解析（速い）', 'Quick analysis'), L2 = T('本解析（精密）', 'Detailed analysis');
-    anaFineWarn.hidden = allFine;
+    const L1 = T('仮解析', 'Quick analysis'), L2 = T('本解析', 'Detailed analysis');
+    anaFineWarn.hidden = allFine || PHONE; anaFineBtn.hidden = PHONE;
     anaFineWarnText.textContent = T('本解析は時間がかかります（形により数分〜1時間以上）。計算中はパソコンのCPUをほぼすべて使うため、ほかの作業が重くなったりファンが回ったりします。ノートパソコンは電源につないで実行してください。',
       'The detailed analysis takes a long time (minutes to over an hour, depending on the form) and uses nearly all of the computer\'s CPU while it runs: other work slows down and the fans may spin up. Plug a laptop in before starting.');
     if (ana) {
@@ -778,7 +779,8 @@
     const err = anaErr ? T('解析できませんでした：', 'The analysis failed: ') + anaErr : '';
     if (allFine) { anaNote.textContent = err; showBasis(true); }
     else if (prelimDone) {
-      anaNote.textContent = err || T('表の結果は仮解析（速さ重視の大まかな計算）です。判定が1段階厳しめに出ることがあり、ずれ量などの数値は本解析と大きく違うことがあります。ゆっくり押したときの限界（参考）は本解析で計算します。', 'The table shows the quick analysis (a rough, fast calculation). A grade may come out one step worse, and values such as the slip can differ a lot from the detailed analysis. The slow-push limit (reference) is computed by the detailed analysis.');
+      anaNote.textContent = err || (PHONE ? T('表の結果は仮解析（速さ重視の大まかな計算）です。判定が1段階厳しめに出ることがあり、ずれ量などの数値は大きく違うことがあります。正確な本解析とゆっくり押したときの限界は、パソコン版で計算できます。', 'The table shows the quick analysis (a rough, fast calculation). A grade may come out one step worse, and values such as the slip can differ a lot. The accurate detailed analysis and the slow-push limit can be computed on a computer.')
+        : T('表の結果は仮解析（速さ重視の大まかな計算）です。判定が1段階厳しめに出ることがあり、ずれ量などの数値は本解析と大きく違うことがあります。ゆっくり押したときの限界（参考）は本解析で計算します。', 'The table shows the quick analysis (a rough, fast calculation). A grade may come out one step worse, and values such as the slip can differ a lot from the detailed analysis. The slow-push limit (reference) is computed by the detailed analysis.'));
       showBasis(true);
     } else { anaNote.textContent = err; showBasis(false); }
   }
@@ -1076,6 +1078,7 @@
     paint();
   }
   function updateUI() {
+    updatePhoneUI();
     const p = provider(); if (staticBox.open && p && p.ensure && current && current.parts) p.ensure();
     const hasParts = !!(current && current.parts && current.parts.length);
     renderChips(); renderGradeTable();
@@ -1146,7 +1149,7 @@
     const computing = !!(p && p.busy && p.busy());
     const lFree = hasParts && p ? p.lambda(state.friction, gkFor(false, state.ground), state.direction) : null;
     const lFix = hasParts ? fixedLambda() : null;
-    const notYet = !hasParts ? '—' : ana && ana.fine ? T('解析中', 'Analysing') : T('本解析で計算', 'Detailed analysis');
+    const notYet = !hasParts ? '—' : ana && ana.fine ? T('解析中', 'Analysing') : (PHONE ? T('パソコン版で計算', 'On a computer') : T('本解析で計算', 'Detailed analysis'));
     freeVal.textContent = lFree == null ? notYet : fmtL(lFree);
     fixedVal.textContent = lFix == null ? notYet : fmtL(lFix);
     const lam = currentLambda(), hasLam = lam != null && !isNaN(lam), cl = hasLam ? classify(currentMech(), lam) : null;
@@ -1891,7 +1894,7 @@
     const pk = pickBlock(e);
     if (!ghostMesh) { ghostMesh = new THREE.Group(); assemblyGroup.add(ghostMesh); }
     clearGhost(); if (!pk) return;
-    if (altHeld || e.altKey) {
+    if (altHeld || e.altKey || touchRemove) {
       if (!pk.remove) return;
       const b = custom.bodies[pk.hitBody], off = b.off;
       const remCells = removeCells(pk, b);
@@ -2192,31 +2195,49 @@
   // ------------------------------------------------------------------ events
   let isDragging = false, lastPointer = { x: 0, y: 0 }, pointerDownPos = { x: 0, y: 0 };
   let panning = false;
-  canvas.addEventListener('pointerdown', e => { if (e.button === 2) return; panning = e.shiftKey || e.button === 1; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+  const touchPts = new Map(); let pinch = null, multiTouch = false;     // touch: 1 finger orbits, 2 fingers pinch-zoom and pan
+  function panBy(dx, dy) {          // move the point the camera looks at, in the screen plane (like CAD software)
+    const k = 2 * orbit.radius * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, canvas.clientHeight);
+    const R = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), U = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    orbit.tx = (orbit.tx || 0) - (R.x * dx - U.x * dy) * k; orbit.tz = (orbit.tz || 0) - (R.z * dx - U.z * dy) * k;
+    orbit.targetY = Math.max(-5, Math.min(30, orbit.targetY - (R.y * dx - U.y * dy) * k));
+  }
+  const pinchState = () => { const [a, b] = [...touchPts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') {
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPts.size >= 2) { pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
+    }
+    if (e.button === 2) return; panning = e.shiftKey || e.button === 1; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } });
   canvas.addEventListener('pointermove', e => {
     lastHoverEv = e;
-    if (!isDragging) { updateGhost(e); return; }
+    if (touchPts.has(e.pointerId)) {
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPts.size >= 2 && pinch) {
+        const p = pinchState();
+        if (p.d > 0 && pinch.d > 0) orbit.radius = Math.max(radiusRange[0], Math.min(radiusRange[1], orbit.radius * pinch.d / p.d));
+        panBy(p.x - pinch.x, p.y - pinch.y); pinch = p; return;
+      }
+      if (multiTouch) return;
+    }
+    if (!isDragging) { if (e.pointerType !== 'touch') updateGhost(e); return; }
     const dx = e.clientX - lastPointer.x, dy = e.clientY - lastPointer.y; lastPointer = { x: e.clientX, y: e.clientY };
-    if (panning || e.shiftKey) {
-      // move the point the camera looks at, in the screen plane (like CAD software)
-      const k = 2 * orbit.radius * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, canvas.clientHeight);
-      const R = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), U = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-      orbit.tx = (orbit.tx || 0) - (R.x * dx - U.x * dy) * k; orbit.tz = (orbit.tz || 0) - (R.z * dx - U.z * dy) * k;
-      orbit.targetY = Math.max(-5, Math.min(30, orbit.targetY - (R.y * dx - U.y * dy) * k));
-    } else { orbit.theta -= dx * 0.008; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi - dy * 0.008)); }   // past the horizon: from below the ground, looking up
+    if (panning || e.shiftKey) panBy(dx, dy);
+    else { orbit.theta -= dx * 0.008; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi - dy * 0.008)); }   // past the horizon: from below the ground, looking up
     if (ghostMesh) ghostMesh.visible = false;
   });
   canvas.addEventListener('pointerup', e => {
+    if (touchPts.delete(e.pointerId) && multiTouch) { if (touchPts.size < 2) pinch = null; if (!touchPts.size) multiTouch = false; isDragging = false; panning = false; return; }
     isDragging = false; const wasPan = panning; panning = false;
     const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     if (state.mode === 'create' && moved < 6 && e.button === 0 && !wasPan) {
       const wasMoving = !!(A && A.posed) || !!Q.job;                 // the panels on screen are displaced: this click only stops the playback
       stopShake();
-      if (!(wasMoving && custom.tiled && custom.removeMode)) placeAt(e, e.altKey);
+      if (!(wasMoving && custom.tiled && custom.removeMode)) placeAt(e, e.altKey || touchRemove);
       updateGhost(e);
     }
   });
-  canvas.addEventListener('pointercancel', () => { isDragging = false; panning = false; if (ghostMesh) ghostMesh.visible = false; });
+  canvas.addEventListener('pointercancel', e => { touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('contextmenu', e => { if (state.mode === 'create') { e.preventDefault(); stopShake(); placeAt(e, true); updateGhost(e); } });
   canvas.addEventListener('wheel', e => {
@@ -2227,6 +2248,27 @@
   }, { passive: false });
   new ResizeObserver(() => resizeViewport()).observe(stageWrap);
 
+  // ---- phone: Quick analysis and Play in a bar at the foot of the right panel; Add / Remove chips for touch
+  var touchRemove = false;            // var: read by handlers that may run before this point of the boot
+  const touchAddChip = $('touchAddChip'), touchRemChip = $('touchRemChip');
+  function setTouchRemove(on) {
+    touchRemove = on; touchAddChip.classList.toggle('active-add', !on); touchRemChip.classList.toggle('active-remove', on);
+    touchAddChip.setAttribute('aria-pressed', String(!on)); touchRemChip.setAttribute('aria-pressed', String(on));
+  }
+  touchAddChip.addEventListener('click', () => setTouchRemove(false)); touchRemChip.addEventListener('click', () => setTouchRemove(true));
+  if (PHONE) {
+    const right = shakeBtn.closest('.panel'), bar = document.createElement('div'); bar.className = 'sim-actions';
+    bar.appendChild(anaBtn); bar.appendChild(shakeBtn); right.appendChild(bar);
+  }
+  function updatePhoneUI() {
+    document.documentElement.classList.toggle('mode-create', state.mode === 'create');
+    if (!PHONE) return;
+    $('phoneHint').textContent = state.mode === 'create' && !custom.tiled ? T('タップで積む・取る · ピンチで拡大', 'Tap to add or remove · pinch to zoom')
+      : T('指で回転 · ピンチで拡大', 'Drag to orbit · pinch to zoom');
+    $('rotateTitle').textContent = T('スマホを横向きにしてください', 'Turn your phone sideways');
+    $('rotateSub').textContent = T('FitHouse 構造シミュレーターは横画面で操作します。', 'The FitHouse structural simulator works in landscape.');
+    $('touchAddChip').textContent = T('積む', 'Add'); $('touchRemChip').textContent = T('取る', 'Remove');
+  }
   modeGalleryBtn.addEventListener('click', () => { if (state.mode !== 'gallery') enterGallery(); });
   modeCreateBtn.addEventListener('click', () => { if (state.mode !== 'create') enterCreate(false); });
   const setBrush = br => {

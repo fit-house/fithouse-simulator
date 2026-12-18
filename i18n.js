@@ -3,6 +3,7 @@
   'use strict';
   const EN = {
     '構造シミュレーター': 'Structural Simulator',
+    'モジュール設計': 'Module Designer',
     'モード切替': 'Mode',
     'ギャラリー': 'Gallery',
     'つくる': 'Build',
@@ -168,7 +169,7 @@
       } else t.el.setAttribute(t.a, v);
     }
     document.documentElement.lang = lang;
-    document.title = lang === 'en' ? 'FitHouse Structural Simulator' : 'FitHouse 構造シミュレーター';
+    document.title = document.documentElement.classList.contains('design') ? (lang === 'en' ? 'FitHouse Module Designer' : 'FitHouse モジュール設計') : lang === 'en' ? 'FitHouse Structural Simulator' : 'FitHouse 構造シミュレーター';
   }
   window.FH_I18N = { apply, EN };
 })();

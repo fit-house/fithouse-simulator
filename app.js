@@ -10,6 +10,8 @@
     LANG = q === 'en' || q === 'ja' ? q : saved === 'en' || saved === 'ja' ? saved : nav;
   }
   const T = (ja, en) => LANG === 'en' ? en : ja;
+  const DESIGN = document.documentElement.classList.contains('design');   // design edition: forms, panel layout and assembly only (no earthquake simulation)
+  if (DESIGN) { const bs = document.querySelector('.brand-sub'); if (bs) bs.textContent = 'モジュール設計'; }
   D.dynPrecomputed = D.dynPrecomputed || ['760_120'];
   const $ = id => document.getElementById(id);
   window.FH_ANALYSIS = window.FH_ANALYSIS || {};
@@ -44,7 +46,7 @@
   const state = {
     mode: 'gallery', sel: null,
     direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, mag: 1,
-    levelOff: false, sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: true, buildStep: 0, playingBuild: false,
+    levelOff: false, sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: !DESIGN, buildStep: 0, playingBuild: false,
     shaking: false, shakeTime: 0, collapsed: false, brush: '3', snap3: false,
     panel: { a: 760, t: 120 },
   };
@@ -389,28 +391,32 @@
     }
     return orderCache.get(k);
   }
+  // one assembly step k (1..n): what the panel is, how it goes in, and what it needs while building
+  function stepDesc(k) {
+    if (!A || !A.orderInfo) return null;
+    const inf = A.orderInfo[k - 1]; if (!inf) return null;
+    let how, role = null;
+    if (inf.core) how = T('互いにかみ合う部分：1枚ずつまっすぐには入らないため、まとめて同時に組む（壁を少し浮かせて床を差し込むなど）', 'Interlocked group: these panels cannot go in one at a time by straight moves, so they are put together at the same time (e.g. holding the walls slightly raised while the floor slides in)');
+    else if (inf.blocked) how = T('まっすぐには差し込めない：隣のパネルを少し浮かせる・ずらすなどの工夫が必要', 'Cannot go in by one straight move: lift or shift a neighbouring panel slightly to fit it');
+    else how = inf.dir === 5 ? T('上から下ろす', 'Lower from above') : inf.dir === 4 ? T('下から押し上げる', 'Push up from below') : T('横から差し込む', 'Slide in sideways');
+    if (inf.role != null && !inf.core) {
+      const st = inf.storey || 1;
+      role = inf.role === 0 ? T(`${st}層目の床`, `tier ${st} floor`) : inf.role === 1 ? (inf.corner ? T(`${st}層目の壁（角）`, `tier ${st} corner wall`) : T(`${st}層目の壁`, `tier ${st} wall`))
+        : inf.role === 2 ? T(`${st}層目の天井`, `tier ${st} ceiling`) : T(`${st}層目の床（${st - 1}層目の天井）`, `tier ${st} floor (ceiling of tier ${st - 1})`);
+    }
+    const mesh = inf.role != null && !inf.core && inf.mesh != null && k > 1 ? T(`噛み合う面 ${inf.mesh}`, `${inf.mesh} faces interlocked`) : '';
+    const warn = [];
+    if (inf.floorBelow) warn.push(T('床を先に置く原則の例外：ほぞのかみ合いのため、壁を入れたあとに下から押し上げる', 'exception to floor-first: the joints only let this floor go in after its walls, pushed up from below'));
+    if (!inf.core && !inf.supported) warn.push(inf.hang ? T('仮の支えが必要（完成後も下から支えがないため、木栓などで固定）', 'needs shoring – and pinning (e.g. dowels), as nothing supports it from below even when finished') : T('仮の支えが必要（下のパネルが入るまで）', 'needs temporary shoring until the panel below is in'));
+    if (!inf.core && !inf.braced) warn.push(T('倒れ止めの控えが必要', 'needs temporary bracing'));
+    return { inf, role, how, mesh, warn };
+  }
   function stepInfoText() {
     if (!A || !A.orderInfo || !current || !current.parts) return null;
     const n = current.parts.length, k = state.buildStep;
     if (k <= 0 || k >= n) return null;
-    const inf = A.orderInfo[k - 1]; if (!inf) return null;
-    const parts = [];
-    if (inf.core) parts.push(T('互いにかみ合う部分：1枚ずつまっすぐには入らないため、まとめて同時に組む（壁を少し浮かせて床を差し込むなど）', 'Interlocked group: these panels cannot go in one at a time by straight moves, so they are put together at the same time (e.g. holding the walls slightly raised while the floor slides in)'));
-    else if (inf.blocked) parts.push(T('まっすぐには差し込めない：隣のパネルを少し浮かせる・ずらすなどの工夫が必要', 'Cannot go in by one straight move: lift or shift a neighbouring panel slightly to fit it'));
-    else parts.push(inf.dir === 5 ? T('上から下ろす', 'Lower from above') : inf.dir === 4 ? T('下から押し上げる', 'Push up from below') : T('横から差し込む', 'Slide in sideways'));
-    if (inf.role != null && !inf.core) {
-      const st = inf.storey || 1;
-      const lab = inf.role === 0 ? T(`${st}層目の床`, `tier ${st} floor`) : inf.role === 1 ? (inf.corner ? T(`${st}層目の壁（角）`, `tier ${st} corner wall`) : T(`${st}層目の壁`, `tier ${st} wall`))
-        : inf.role === 2 ? T(`${st}層目の天井`, `tier ${st} ceiling`) : T(`${st}層目の床（${st - 1}層目の天井）`, `tier ${st} floor (ceiling of tier ${st - 1})`);
-      parts.unshift(lab + ' · ');
-      if (inf.mesh != null && k > 1) parts.push(T(` · 噛み合う面 ${inf.mesh}`, ` · ${inf.mesh} faces interlocked`));
-    }
-    const warn = [];
-    if (inf.floorBelow) warn.push(T('床を先に置く原則の例外：ほぞのかみ合いのため、壁を入れたあとに下から押し上げる', 'exception to floor-first: the joints only let this floor go in after its walls, pushed up from below'));
-
-    if (!inf.core && !inf.supported) warn.push(inf.hang ? T('仮の支えが必要（完成後も下から支えがないため、木栓などで固定）', 'needs shoring – and pinning (e.g. dowels), as nothing supports it from below even when finished') : T('仮の支えが必要（下のパネルが入るまで）', 'needs temporary shoring until the panel below is in'));
-    if (!inf.core && !inf.braced) warn.push(T('倒れ止めの控えが必要', 'needs temporary bracing'));
-    return { main: `${k}/${n} · ` + parts.join(''), warn: warn.join(' · ') };
+    const d = stepDesc(k); if (!d) return null;
+    return { main: `${k}/${n} · ` + (d.role ? d.role + ' · ' : '') + d.how + (d.mesh ? ' · ' + d.mesh : ''), warn: d.warn.join(' · ') };
   }
   function showParts(parts, opts) {
     clearAssembly();
@@ -1075,7 +1081,97 @@
     if (state.buildStep > n) state.buildStep = n;
     buildOrderSlider.value = state.buildStep; buildCountText.textContent = `${state.buildStep} / ${n}`;
     updateSliderFill(buildOrderSlider, '#171717');
-    paint();
+    paint(); renderAsm();
+  }
+  // ---- design edition: panel layout breakdown and the assembly steps (right panel)
+  let asmSig = null, asmFollow = false;   // asmFollow: keep the current step in view (Back / Next / playing), not when it was clicked in the list
+  function goStep(k) {
+    const n = current && current.parts ? current.parts.length : 0; if (!n) return;
+    stopBuildPlay(); stopQuake(); state.buildStep = Math.max(0, Math.min(n, k)); updateBuildStepUI();
+  }
+  function renderAsm() {
+    if (!DESIGN) return;
+    const hasParts = !!(current && current.parts && current.parts.length && A && A.orderInfo), n = hasParts ? current.parts.length : 0, k = state.buildStep;
+    $('asmTitle').textContent = T('割り付けと組み立て', 'Panel layout and assembly');
+    $('asmCountLbl').textContent = T('パネルの枚数', 'Panels');
+    $('asmDimLbl').textContent = T('外形寸法（幅×奥行×高さ）', 'Overall size (W×D×H)');
+    $('asmPanelLbl').textContent = T('パネルの寸法', 'Panel size');
+    $('asmMassLbl').textContent = T('重さ', 'Weight'); $('asmMassLbl').title = T('OSB＋EPS（断熱材）パネルとしての重さ', 'as OSB + EPS (insulation) panels');
+    $('asmBreakLbl').textContent = T('割り付けの内訳', 'Layout breakdown');
+    $('asmStepsLbl').textContent = T('組み立て手順', 'Assembly steps');
+    $('asmPrevText').textContent = T('前へ', 'Back'); $('asmNextText').textContent = T('次へ', 'Next');
+    const badge = $('asmBadge'), pp = metric.panel;
+    $('asmPanelSize').innerHTML = `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}<span>mm</span>`; $('asmPanelSize').style.fontSize = '14px';
+    if (!hasParts) {
+      badge.textContent = '—'; badge.style.background = '#999999';
+      $('asmCount').innerHTML = '—'; $('asmDim').innerHTML = '—'; $('asmMass').innerHTML = '—';
+      $('asmBreak').innerHTML = ''; $('asmNow').innerHTML = ''; $('asmSteps').innerHTML = ''; if (asmSig !== null) $('asmScroll').scrollTop = 0; asmSig = null;
+      $('asmBreakBox').hidden = true; $('asmStepsBox').hidden = true;
+      $('asmNote').textContent = state.mode === 'create' ? T('ブロックを積んで形をつくり、左の「パネルを割り付ける」を押すと、パネルの並べ方と組み立て手順をここに表示します。', 'Stack blocks to make a form, then press “Lay out panels” on the left to see the panel layout and the assembly steps here.') : T('左の一覧から形を選んでください。', 'Choose a form from the list on the left.');
+      $('asmPrevBtn').disabled = true; $('asmNextBtn').disabled = true;
+      return;
+    }
+    // summary
+    badge.textContent = current.complete ? T('順に組める', 'Buildable') : current.core ? T('一部まとめて', 'Partly together') : T('工夫が必要', 'Needs care');
+    badge.title = current.complete ? T('1枚ずつ順に組めます', 'Every panel goes in one at a time') : current.core ? T(`${current.core}枚は互いにかみ合うため、まとめて同時に組みます`, `${current.core} panels interlock and go in together`) : T(`順に組めるのは${current.removable}/${n}枚までです`, `${current.removable} of ${n} panels go in by straight moves`);
+    badge.style.background = current.complete ? 'var(--status-safe)' : 'var(--status-warn)';
+    $('asmCount').innerHTML = `${n}<span>${T('枚', 'panels')}</span>`;
+    const d = current.dimsMM; $('asmDim').innerHTML = `${fmtM(d[0])}×${fmtM(d[1])}×${fmtM(d[2])}<span>m</span>`; $('asmDim').style.fontSize = '15px';
+    const hc = hangCount(); $('asmMass').innerHTML = hc ? `${(hc.mass / 1000).toFixed(2)}<span>t</span>` : '—';
+    // the list and the breakdown only change with the form (and the language)
+    const sig = partsSig(current.parts) + '|' + panelKey() + '|' + LANG;
+    $('asmBreakBox').hidden = false; $('asmStepsBox').hidden = false;
+    if (sig !== asmSig) {
+      asmSig = sig; $('asmScroll').scrollTop = 0;
+      const rows = new Map(); let warnN = 0;   // storey -> [floor, wall, ceiling]
+      const descs = []; for (let i = 1; i <= n; i++) descs.push(stepDesc(i));
+      descs.forEach(dd => {
+        if (!dd) return; if (dd.warn.length) warnN++;
+        const inf = dd.inf; if (inf.role == null) return;
+        const st = inf.storey || 1, col = inf.role === 1 ? 1 : inf.role === 2 ? 2 : 0;
+        if (!rows.has(st)) rows.set(st, [0, 0, 0]); rows.get(st)[col]++;
+      });
+      const br = $('asmBreak'); let h = '';
+      if (rows.size) {
+        h += `<span></span><span class="bh">${T('床', 'Floor')}</span><span class="bh">${T('壁', 'Wall')}</span><span class="bh">${T('天井', 'Ceiling')}</span>`;
+        const tot = [0, 0, 0];
+        [...rows.keys()].sort((a, b) => a - b).forEach(st => { const r = rows.get(st); r.forEach((v, i) => tot[i] += v);
+          h += `<span class="br">${T(st + '層目', 'Tier ' + st)}</span>` + r.map(v => `<span class="bc${v ? '' : ' zero'}">${v}</span>`).join(''); });
+        const other = n - tot[0] - tot[1] - tot[2];
+        if (rows.size > 1) h += `<span class="br">${T('合計', 'Total')}</span>` + tot.map(v => `<span class="bc bt">${v}</span>`).join('');
+        if (other > 0) h += `<span class="br" style="grid-column:1 / -1">${T(`ほかに、まとめて組む部分 ${other}枚`, `plus ${other} panels that go in together`)}</span>`;
+      } else h = `<span class="br" style="grid-column:1 / -1">${T(`パネル ${n}枚`, `${n} panels`)}</span>`;
+      br.innerHTML = h;
+      // steps, grouped by tier
+      const ol = $('asmSteps'); ol.innerHTML = ''; let lastSt = null;
+      descs.forEach((dd, i) => {
+        const st = dd && dd.inf.role != null && !dd.inf.core ? (dd.inf.storey || 1) : null;
+        if (st != null && st !== lastSt && rows.size > 1) { const g = document.createElement('li'); g.className = 'grp'; g.textContent = T(`${st}層目`, `Tier ${st}`); ol.appendChild(g); lastSt = st; }
+        const li = document.createElement('li'); li.dataset.k = i + 1;
+        const lab = dd ? (dd.role || (dd.inf.core ? T('まとめて組む部分', 'Interlocked group') : T('パネル', 'Panel'))) + ' · ' + dd.how.split('：')[0].split(':')[0] : T('パネル', 'Panel');
+        li.innerHTML = `<span class="sn">${i + 1}</span><span class="sl">${esc(lab)}</span><span class="sw${dd && dd.warn.length ? '' : ' no'}"></span>`;
+        if (dd && dd.warn.length) li.title = dd.warn.join(' · ');
+        li.addEventListener('click', () => goStep(i + 1));
+        ol.appendChild(li);
+      });
+      $('asmNote').textContent = T('手順を押すと、そこまで組んだ状態を表示します。青いパネルがその手順で入れるパネル、矢印が入れる向きです。', 'Press a step to see the form built up to it. The blue panel is the one that goes in at that step; the arrow shows which way it goes in.')
+        + (warnN ? T(` 赤い点の手順（${warnN}か所）は、仮の支えや控えなどが必要です。`, ` Steps with a red dot (${warnN}) need temporary shoring or bracing.`) : '');
+    }
+    // the current step
+    const now = $('asmNow');
+    if (k >= n) now.innerHTML = `<div class="an-head"><span class="an-num">${n}<span>/ ${n}</span></span><span class="an-role">${T('完成', 'Complete')}</span></div><div class="an-how">${T('「前へ」か手順の一覧で、1枚ずつ組む様子を確かめられます。', 'Use “Back” or the step list to go through the assembly one panel at a time.')}</div>`;
+    else if (k <= 0) now.innerHTML = `<div class="an-head"><span class="an-num">0<span>/ ${n}</span></span><span class="an-role">${T('組み立て前', 'Before assembly')}</span></div><div class="an-how">${T('「次へ」で1枚目から順に組みます。', 'Press “Next” to start with the first panel.')}</div>`;
+    else {
+      const dd = stepDesc(k);
+      now.innerHTML = `<div class="an-head"><span class="an-num">${k}<span>/ ${n}</span></span><span class="an-role">${esc(dd && dd.role ? dd.role : dd && dd.inf.core ? T('まとめて組む部分', 'Interlocked group') : T('パネル', 'Panel'))}</span></div>`
+        + (dd ? `<div class="an-how">${esc(dd.how + (dd.mesh ? ' · ' + dd.mesh : ''))}</div>` + dd.warn.map(w => `<div class="an-warn">${esc(w)}</div>`).join('') : '');
+    }
+    const ol = $('asmSteps');
+    ol.querySelectorAll('li[data-k]').forEach(li => { const j = +li.dataset.k; li.classList.toggle('cur', j === k); li.classList.toggle('done', j < k); });
+    const cur = ol.querySelector('li.cur');
+    if (cur && asmFollow) { const sc = $('asmScroll'), r = cur.getBoundingClientRect(), rs = sc.getBoundingClientRect(); if (r.top < rs.top || r.bottom > rs.bottom) sc.scrollTop += r.bottom > rs.bottom ? r.bottom - rs.bottom + 8 : r.top - rs.top - 8; }
+    asmFollow = false;
+    $('asmPrevBtn').disabled = k <= 0; $('asmNextBtn').disabled = k >= n;
   }
   function updateUI() {
     updatePhoneUI();
@@ -1190,7 +1286,7 @@
     updateSliderFill(buildOrderSlider, '#171717');
     dirVal.textContent = `${state.direction}°` + T('（水平の揺れ2方向（X・Y）をこの角度だけ回す。Z方向の揺れはそのまま）', ' (the two horizontal components X and Y are turned by this angle; Z stays)'); updateSliderFill(dirSlider, '#171717');
     frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717');
-    renderActions(); renderAna();
+    renderActions(); renderAna(); renderAsm();
     paint();
   }
 
@@ -1439,7 +1535,7 @@
     saved.forEach(f => {
       const d = f.data, n = d.parts ? d.parts.length : 0, pk = presetKey({ kind: 'saved', id: f.id, owner: f.owner });
       let spec = T(`${n} 枚`, `${n} panels`) + (d.bodies && d.bodies.length > 1 ? T(` · ${d.bodies.length}個の塊`, ` · ${d.bodies.length} shells`) : '');
-      const ms = pk && TD && TD[pk] ? galleryShindo(TD[pk]) : null; if (ms) spec += ` · ${ms}`;
+      const ms = !DESIGN && pk && TD && TD[pk] ? galleryShindo(TD[pk]) : null; if (ms) spec += ` · ${ms}`;
       galleryList.appendChild(galleryItem('saved', f.id, f.owner, Store.author(f), formTitle(f), spec, d.parts || [], 'saved:' + f.owner + '/' + f.id + '@' + d.updatedAt, ms ? T('耐震の目安＝標準の揺れで、倒れずに耐えた最大の震度（地面に置いただけ・摩擦0.40）', 'Seismic rating = the highest JMA intensity survived in the standard ground motion (resting on the ground, friction 0.40)') : ''));
     });
     if (!TD && (D.dynPrecomputed || []).includes(panelKey())) loadDyn(panelKey()).then(t => { if (t && state.mode === 'gallery') { buildGallery(); updateUI(); } });
@@ -2255,8 +2351,10 @@
     touchRemove = on; touchAddChip.classList.toggle('active-add', !on); touchRemChip.classList.toggle('active-remove', on);
     touchAddChip.setAttribute('aria-pressed', String(!on)); touchRemChip.setAttribute('aria-pressed', String(on));
   }
+  $('asmPrevBtn').addEventListener('click', () => { asmFollow = true; goStep(state.buildStep - 1); });
+  $('asmNextBtn').addEventListener('click', () => { asmFollow = true; goStep(state.buildStep + 1); });
   touchAddChip.addEventListener('click', () => setTouchRemove(false)); touchRemChip.addEventListener('click', () => setTouchRemove(true));
-  if (PHONE) {
+  if (PHONE && !DESIGN) {
     const right = shakeBtn.closest('.panel'), bar = document.createElement('div'); bar.className = 'sim-actions';
     bar.appendChild(anaBtn); bar.appendChild(shakeBtn); right.appendChild(bar);
   }
@@ -2266,7 +2364,7 @@
     $('phoneHint').textContent = state.mode === 'create' && !custom.tiled ? T('タップで積む・取る · ピンチで拡大', 'Tap to add or remove · pinch to zoom')
       : T('指で回転 · ピンチで拡大', 'Drag to orbit · pinch to zoom');
     $('rotateTitle').textContent = T('スマホを横向きにしてください', 'Turn your phone sideways');
-    $('rotateSub').textContent = T('FitHouse 構造シミュレーターは横画面で操作します。', 'The FitHouse structural simulator works in landscape.');
+    $('rotateSub').textContent = DESIGN ? T('FitHouse モジュール設計は横画面で操作します。', 'The FitHouse module designer works in landscape.') : T('FitHouse 構造シミュレーターは横画面で操作します。', 'The FitHouse structural simulator works in landscape.');
     $('touchAddChip').textContent = T('積む', 'Add'); $('touchRemChip').textContent = T('取る', 'Remove');
     if (window.__fsSync) window.__fsSync();
   }

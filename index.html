@@ -6,6 +6,8 @@
     var q = /[?&]phone=1/.test(location.search), t = false;
     try { t = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 560; } catch (e) {}
     if (q || t) document.documentElement.classList.add('phone');
+    // design edition (no earthquake simulation): set by designer/index.html, or ?design=1 (testing)
+    if (window.FH_EDITION === 'design' || /[?&]design=1/.test(location.search)) document.documentElement.classList.add('design');
   })();
 </script>
 <link rel="manifest" href="manifest.webmanifest">
@@ -888,6 +890,53 @@
   .fs-tip-card b { font-size: 15px; color: var(--ink-primary); }
   .fs-tip-card p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--ink-secondary, var(--ink-primary)); }
   .fs-tip-card .shake-btn { height: 34px; align-self: flex-end; padding: 0 18px; }
+  /* ================= Design edition (html.design): no earthquake simulation; layout + assembly panel ================= */
+  .design-only { display: none !important; }
+  html.design .design-only { display: flex !important; }
+  html.design .sim-only { display: none !important; }
+  .asm-break { display: grid; grid-template-columns: 1fr repeat(3, 44px); gap: 3px; font-size: 11px; align-items: center; }
+  .asm-break .bh { font-weight: 700; color: var(--ink-caption); text-align: center; }
+  .asm-break .br { font-weight: 700; color: var(--ink-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .asm-break .bc { height: 24px; border-radius: 6px; background: var(--bg-page); display: flex; align-items: center; justify-content: center; font-family: var(--font-num); font-weight: 700; color: var(--ink-primary); }
+  .asm-break .bc.zero { color: var(--ink-muted); font-weight: 500; }
+  .asm-break .bt { background: var(--bg-tray); }
+  #asmPanel .metrics-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  #asmPanel .metric-val { overflow-wrap: anywhere; }
+  #asmBreakBox[hidden], #asmStepsBox[hidden] { display: none; }
+  .asm-now:empty { display: none; }
+  .asm-now { background: var(--bg-page); border-radius: var(--radius-card); padding: 10px 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .asm-now .an-head { display: flex; align-items: baseline; gap: 8px; }
+  .asm-now .an-num { font-family: var(--font-num); font-size: 18px; font-weight: 700; color: var(--ink-primary); line-height: 1.2; }
+  .asm-now .an-num span { font-family: var(--font-sans); font-size: 11px; font-weight: 500; color: var(--ink-caption); margin-left: 2px; }
+  .asm-now .an-role { font-size: 13px; font-weight: 700; color: var(--ink-primary); }
+  .asm-now .an-how { font-size: 12px; color: var(--ink-muted); line-height: 1.5; }
+  .asm-now .an-warn { font-size: 12px; color: var(--accent); font-weight: 700; line-height: 1.5; }
+  .asm-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .asm-steps li { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; font-size: 12px; color: var(--ink-muted); cursor: pointer; }
+  .asm-steps li:hover { background: var(--bg-page); color: var(--ink-primary); }
+  .asm-steps li.done { color: var(--ink-primary); }
+  .asm-steps li.cur { background: var(--ink-primary); color: #fff; }
+  .asm-steps li .sn { font-family: var(--font-num); font-weight: 700; font-size: 11px; text-align: right; }
+  .asm-steps li .sl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .asm-steps li .sw { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .asm-steps li .sw.no { background: transparent; }
+  .asm-steps li.grp { cursor: default; background: none; color: var(--ink-caption); font-weight: 700; font-size: 11px; padding: 8px 8px 2px; display: block; }
+  .asm-actions { padding: 12px 20px 16px; border-top: 1px solid var(--bg-tray); display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; flex-shrink: 0; background: var(--bg-card); }
+  .asm-actions .shake-btn { margin: 0; min-width: 0; white-space: nowrap; }
+  .asm-actions .asm-prev { background: var(--bg-card); color: var(--ink-primary); box-shadow: inset 0 0 0 1.5px var(--ink-primary); }
+  .asm-actions .asm-prev:hover { background: var(--bg-page); }
+  html.phone .asm-actions { padding: 8px 10px; gap: 6px; }
+  html.phone .asm-actions .shake-btn { height: 36px; font-size: 12px; gap: 5px; padding: 0 6px; }
+  html.phone .asm-actions .shake-btn svg { width: 15px; height: 15px; }
+  html.phone #asmPanel .metric-card:nth-child(n+3) { display: none; }
+  html.phone #asmPanel .metric-val { font-size: 15px !important; }
+  html.phone .asm-now { padding: 7px 10px; }
+  html.phone .asm-now .an-num { font-size: 15px; }
+  html.phone .asm-now .an-role { font-size: 12px; }
+  html.phone .asm-now .an-how, html.phone .asm-now .an-warn { font-size: 11px; }
+  html.phone .asm-steps li { padding: 4px 6px; font-size: 11px; grid-template-columns: 26px 1fr auto; }
+  html.phone .asm-break { grid-template-columns: 1fr repeat(3, 36px); font-size: 10px; }
+  html.phone .asm-break .bc { height: 22px; }
   /* ================= Phone, landscape (html.phone) ================= */
   .phone-only { display: none !important; }
   html.phone .phone-only { display: flex !important; }
@@ -958,7 +1007,7 @@
   html.phone .build-order-bar .build-play, html.phone .build-order-bar button { width: 28px; height: 28px; }
   html.phone .build-order-label, html.phone .build-count { font-size: 11px; }
   /* right panel */
-  html.phone .workbench > .panel:last-child .panel-head { padding: 8px 12px 6px; border-bottom: 1px solid var(--bg-tray); }
+  html.phone .workbench > .panel.right-panel .panel-head { padding: 8px 12px 6px; border-bottom: 1px solid var(--bg-tray); }
   html.phone .panel-title { font-size: 13px; }
   html.phone .verdict-badge { font-size: 10px; padding: 2px 8px; }
   html.phone .right-scroll { padding: 8px 10px; gap: 8px; }
@@ -1174,7 +1223,7 @@
         </svg>
         <span id="panelBtnText">パネル 880×2400×120</span>
       </button>
-      <button class="tool-pill" id="fixToggleBtn" aria-pressed="false" title="オンにすると、地面の上を滑らないように基礎へ固定した状態で計算します">
+      <button class="tool-pill sim-only" id="fixToggleBtn" aria-pressed="false" title="オンにすると、地面の上を滑らないように基礎へ固定した状態で計算します">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <line x1="3" y1="20" x2="21" y2="20"/>
           <line x1="8" y1="20" x2="8" y2="12"/>
@@ -1190,7 +1239,7 @@
         </svg>
         断面表示
       </button>
-      <button class="tool-pill active-accent" id="weakToggleBtn" aria-pressed="true" title="揺らしたとき、隣のパネルとのずれが大きい弱い部分を色で表示します">
+      <button class="tool-pill active-accent sim-only" id="weakToggleBtn" aria-pressed="true" title="揺らしたとき、隣のパネルとのずれが大きい弱い部分を色で表示します">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3L21 19H3L12 3Z"/>
           <line x1="12" y1="10" x2="12" y2="14"/>
@@ -1387,7 +1436,36 @@
     </section>
 
     <!-- Right Panel: Earthquake simulation -->
-    <aside class="panel">
+    <aside class="panel right-panel design-only" id="asmPanel">
+      <div class="panel-head">
+        <h2 class="panel-title" id="asmTitle">割り付けと組み立て</h2>
+        <span class="verdict-badge" id="asmBadge">—</span>
+      </div>
+      <div class="right-scroll" id="asmScroll">
+        <div class="metrics-grid">
+          <div class="metric-card"><div class="metric-val" id="asmCount">—</div><div class="metric-lbl" id="asmCountLbl">パネルの枚数</div></div>
+          <div class="metric-card"><div class="metric-val" id="asmDim">—</div><div class="metric-lbl" id="asmDimLbl">外形寸法（幅×奥行×高さ）</div></div>
+          <div class="metric-card"><div class="metric-val" id="asmPanelSize">—</div><div class="metric-lbl" id="asmPanelLbl">パネルの寸法</div></div>
+          <div class="metric-card"><div class="metric-val" id="asmMass">—</div><div class="metric-lbl" id="asmMassLbl">重さ</div></div>
+        </div>
+        <div id="asmBreakBox">
+          <span class="field-label" id="asmBreakLbl">割り付けの内訳</span>
+          <div class="asm-break" id="asmBreak"></div>
+        </div>
+        <div id="asmStepsBox">
+          <span class="field-label" id="asmStepsLbl">組み立て手順</span>
+          <div class="asm-now" id="asmNow"></div>
+          <ol class="asm-steps" id="asmSteps"></ol>
+        </div>
+        <p class="create-hint" id="asmNote"></p>
+      </div>
+      <div class="asm-actions">
+        <button class="shake-btn asm-prev" id="asmPrevBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg><span id="asmPrevText">前へ</span></button>
+        <button class="shake-btn asm-next" id="asmNextBtn"><span id="asmNextText">次へ</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
+      </div>
+    </aside>
+
+    <aside class="panel right-panel sim-only">
       <div class="panel-head">
         <h2 class="panel-title">地震シミュレーション <button class="help-btn" data-help="model" aria-label="計算の方法と根拠">?</button></h2>
         <span class="verdict-badge" id="verdictBadge">—</span>

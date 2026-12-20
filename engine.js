@@ -548,6 +548,20 @@
     });
   }
 
+  // storeys: for each panel that is the ceiling below and the floor above, its squares [x, y, L] that really have
+  // a storey on both sides (the part of the panel the upper storey stands on); null for the other panels
+  function sharedSquares(parts) {
+    const ids = [...new Set(parts.map(p => p[9] || 0))].sort((a, b) => a - b), bodies = partsToBodies(parts), sets = new Map();
+    ids.forEach((id, i) => sets.set(id, new Set(bodies[i].cubes.map(k3))));
+    return parts.map(p => {
+      if (p[13] !== 1) return null;
+      const set = sets.get(p[9] || 0), o = partOff(p);
+      return tileGeom([0, 1, 2].map(k => (p[6 + k] - o[k]) / 6), p.slice(0, 3), p.slice(3, 6)).squares
+        .map(sq => { const [n, r] = sq.split(':'); return n === '2' ? r.split(',').map(Number) : null; })
+        .filter(c => c && set.has(k3(c)) && set.has(k3([c[0], c[1], c[2] - 1])));
+    });
+  }
+
   // panels of one closed body -> its 600-grid blocks (inverse of tiling), offset = cell shift
   // (storeys: each panel keeps its own lift above the body offset, the smallest offset of the body's panels)
   function partsToBodies(parts) {
@@ -630,7 +644,7 @@
   }
 
   const API = { PROFILE, PART, partCells, Metric, partOff, realX, realOverlap, needsRefined, partsToBodies, resolveOffsets, tileGeom, assemblyOrder, contactModel, capacityLP, solveCapacity,
-    tilingProblem, tilingLP, solveTiling, surfaceOf, cross, tileKind, KIND_COST, layoutKinds, storeyLevels, storeySplit, joinStoreys };
+    tilingProblem, tilingLP, solveTiling, surfaceOf, cross, tileKind, KIND_COST, layoutKinds, storeyLevels, storeySplit, joinStoreys, sharedSquares };
   root.FH = API;
   if (typeof module === 'object' && module.exports) module.exports = API;
 

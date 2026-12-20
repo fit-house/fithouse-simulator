@@ -222,9 +222,9 @@
   // number of storeys of a layout (storey s of a body is lifted by s thicknesses; only layouts with shared panels have them)
   function storeysOf(parts) {
     if (!parts || !parts.some(p => p[13] === 1)) return 1;
-    const lo = new Map(), hi = new Map();
-    parts.forEach(p => { const b = p[9] || 0, z = p[12] || 0; lo.set(b, Math.min(lo.has(b) ? lo.get(b) : z, z)); hi.set(b, Math.max(hi.has(b) ? hi.get(b) : z, z)); });
-    return 1 + Math.max(...[...lo.keys()].map(b => hi.get(b) - lo.get(b)));
+    const lv = new Map();     // body -> heights of its shared panels
+    parts.forEach(p => { if (p[13] !== 1) return; const b = p[9] || 0; if (!lv.has(b)) lv.set(b, new Set()); lv.get(b).add(p[8] - (p[12] || 0)); });
+    return 1 + Math.max(...[...lv.values()].map(v => v.size));
   }
 
   const partShape = new THREE.Shape(FH.PROFILE.map(([x, y]) => new THREE.Vector2(x, y)));
@@ -473,37 +473,6 @@
       }
       assemblyGroup.add(grp); A.ovl = grp; A.ovlFill = fill;
     }
-    // storeys: on the panels that are the ceiling below and the floor above, only the part the upper storey stands on
-    // glows pink (solid on the panel, and faintly through the walls around it); the rest of the panel keeps its wood colour
-    const shSq = parts.some(p => p[13] === 1) ? FH.sharedSquares(parts) : [];
-    const shared = []; asm.order.forEach((pi, n) => { if (shSq[pi] && shSq[pi].length) shared.push([pi, n]); });
-    if (shared.length) {
-      const grp = new THREE.Group(), pad = 2;
-      const fill = new THREE.MeshBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.9, clippingPlanes: [] });
-      const ghost = new THREE.MeshBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false, clippingPlanes: [] });
-      const line = new THREE.LineBasicMaterial({ color: 0xff2bc4, transparent: true, opacity: 0.75, depthTest: false, clippingPlanes: [] });
-      for (const [pi, n] of shared) {
-        const cs = FH.partCells(parts[pi]), o = FH.partOff(parts[pi]), sq = shSq[pi];
-        const plo = [0, 1, 2].map(k => Math.min(...cs.map(c => FH.realX(metric, c[k], o[k])))), phi = [0, 1, 2].map(k => Math.max(...cs.map(c => FH.realX(metric, c[k] + 1, o[k]))));
-        const has = new Set(sq.map(c => c[0] + ',' + c[1]));
-        // square x..x1, y..y1 (lattice), reaching over the wall line on a side where the pink ends, cut to the panel
-        const addRect = (x0, x1, y0, y1, endX, endY) => {
-          const lo = [FH.realX(metric, 6 * x0, o[0]), FH.realX(metric, 6 * y0, o[1])];
-          const hi = [FH.realX(metric, 6 * (x1 + 1) + (endX ? 1 : 0), o[0]), FH.realX(metric, 6 * (y1 + 1) + (endY ? 1 : 0), o[1])];
-          const L = [Math.max(lo[0], plo[0]) - pad, Math.max(lo[1], plo[1]) - pad, plo[2] - pad], H = [Math.min(hi[0], phi[0]) + pad, Math.min(hi[1], phi[1]) + pad, phi[2] + pad];
-          if (H[0] - L[0] <= 2 * pad || H[1] - L[1] <= 2 * pad) return;
-          const a = map(L[0], L[1], L[2]), b = map(H[0], H[1], H[2]);
-          const box = new THREE.BoxGeometry(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]), Math.abs(b[2] - a[2])), ctr = [0, 1, 2].map(k => (a[k] + b[k]) / 2);
-          const m = new THREE.Mesh(box, fill); m.position.set(...ctr); m.userData = { step: n, fill: true }; grp.add(m);
-          const gm = new THREE.Mesh(box, ghost); gm.position.set(...ctr); gm.renderOrder = 18; gm.userData.step = n; grp.add(gm);
-          const e = new THREE.LineSegments(new THREE.EdgesGeometry(box), line); e.position.set(...ctr); e.renderOrder = 19; e.userData.step = n; grp.add(e);
-        };
-        const xs = sq.map(c => c[0]), ys = sq.map(c => c[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-        if ((x1 - x0 + 1) * (y1 - y0 + 1) === has.size) addRect(x0, x1, y0, y1, true, true);
-        else sq.forEach(c => addRect(c[0], c[0], c[1], c[1], !has.has((c[0] + 1) + ',' + c[1]), !has.has(c[0] + ',' + (c[1] + 1))));
-      }
-      assemblyGroup.add(grp); A.shared = grp;
-    }
     Object.assign(current, { parts, order: asm.order, complete: asm.complete, removable: asm.removable, core: asm.core, asm, dimsMM: ext.size, nBodies: new Set(parts.map(p => p[9] || 0)).size });
     if (!opts.keepCamera) frame([ext.size[0] / 1000, ext.size[2] / 1000, ext.size[1] / 1000]);
     state.buildStep = parts.length;
@@ -555,8 +524,6 @@
     }
     A.g.getAttribute('color').needsUpdate = true; A.eg.getAttribute('color').needsUpdate = true;
     A.g.setDrawRange(0, state.buildStep * NV); A.eg.setDrawRange(0, state.buildStep * NE);
-    const justPlaced = state.buildStep > 0 && state.buildStep < nAll ? state.buildStep - 1 : -1;
-    if (A.shared) A.shared.children.forEach(o => { o.visible = o.userData.step < state.buildStep && !rel && !(o.userData.fill && o.userData.step === justPlaced); });
     updateStepArrow();
     const si = stepInfoText(), box = $('buildStepInfo');
     if (si) { box.hidden = false; box.innerHTML = esc(si.main) + (si.warn ? ` · <span class="warn">${esc(si.warn)}</span>` : ''); box.style.bottom = state.sectionCut ? '132px' : '78px'; } else box.hidden = true;
@@ -1185,7 +1152,7 @@
         const other = n - tot[0] - tot[1] - tot[2];
         if (rows.size > 1) h += `<span class="br">${T('合計', 'Total')}</span>` + tot.map(v => `<span class="bc bt">${v}</span>`).join('');
         if (other > 0) h += `<span class="br" style="grid-column:1 / -1">${T(`ほかに、まとめて組む部分 ${other}枚`, `plus ${other} panels that go in together`)}</span>`;
-        if (nShared) h += `<span class="bnote" style="grid-column:1 / -1"><i></i>${T(`ピンクの${nShared}枚は、下の層の天井と上の層の床を兼ねる1枚です（合計では床として1回だけ数えます）。3Dでは、そのうち上の層が載っている範囲だけをピンクで示します。`, `The ${nShared} pink panels are each both the ceiling below and the floor above (counted once, as floors). In 3D only the area the upper tier stands on is pink.`)}</span>`;
+        if (nShared) h += `<span class="bnote" style="grid-column:1 / -1"><i></i>${T(`天井の色付きの${nShared}枚は、下の層の天井と上の層の床を兼ねる1枚です（合計では床として1回だけ数えます）。3Dのピンクは、実際に組んだときにパネルが重なる所です。`, `The ${nShared} highlighted ceiling panels are each both the ceiling below and the floor above (counted once, as floors). Pink in 3D marks where panels overlap once built.`)}</span>`;
       } else h = `<span class="br" style="grid-column:1 / -1">${T(`パネル ${n}枚`, `${n} panels`)}</span>`;
       br.innerHTML = h;
       // steps, grouped by tier
@@ -1792,27 +1759,27 @@
     assemblyGroup.add(blockGroup);
     if (state.sectionCut) applySection();
   }
-  // storeys: where one storey stands on the one below, the shared ceiling / floor glows pink (seen through the blocks)
+  // storeys: once the layout check has run, the cells where two panels overlap when built glow pink (seen through the blocks),
+  // the same marking as the overlapping corners of a single shell after the layout
   const IFACE_PINK = 0xff4fd8;
-  const ifaceMats = { band: new THREE.MeshBasicMaterial({ color: IFACE_PINK, transparent: true, opacity: 0.85 }),
+  const ifaceMats = { band: new THREE.MeshBasicMaterial({ color: IFACE_PINK, transparent: true, opacity: 0.9 }),
     ghost: new THREE.MeshBasicMaterial({ color: IFACE_PINK, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }),
     line: new THREE.LineBasicMaterial({ color: 0xff2bc4, transparent: true, opacity: 0.9, depthTest: false }) };
+  function storeyOverlapCells(parts) {
+    const own = new Map(), out = [];
+    parts.forEach((p, pi) => { const o = FH.partOff(p); for (const c of FH.partCells(p)) { const k = c.join(','), q = own.get(k); if (q === undefined) own.set(k, pi); else if (q !== pi && q !== -1) { out.push({ c, o }); own.set(k, -1); } } });
+    return out;
+  }
   function addIfaceGlow(b) {
-    const sp = bodySplit(b); if (!sp.iface.length) return;
-    const s = state.panel.a / 1000, th = Math.max(0.03, state.panel.t / 1000), pad = 0.012;
-    const add = (lo, hi, L) => {     // cells lo..hi (inclusive) in x, y at level L: one flat slab, a hair wider than the blocks
-      const p0 = cubeToDisp([lo[0], lo[1], L], b.off), p1 = cubeToDisp([hi[0], hi[1], L], b.off);
-      const g = new THREE.BoxGeometry(p1[0] - p0[0] + s + 2 * pad, th, p0[2] - p1[2] + s + 2 * pad);
-      g.translate((p0[0] + p1[0]) / 2, p0[1] - s / 2, (p0[2] + p1[2]) / 2);
+    if (custom.floors < 2 || !b.base || b.baseKey !== custom.floors + '|' + cubesKey(b) || !b.base.some(p => p[13] === 1)) return;
+    const t = state.panel.t, pad = 3;
+    for (const { c, o } of storeyOverlapCells(b.base)) {
+      const lo = [0, 1, 2].map(k => FH.realX(metric, c[k], o[k]) + b.off[k] * t - pad), hi = [0, 1, 2].map(k => FH.realX(metric, c[k] + 1, o[k]) + b.off[k] * t + pad);
+      const g = new THREE.BoxGeometry((hi[0] - lo[0]) / 1000, (hi[2] - lo[2]) / 1000, (hi[1] - lo[1]) / 1000);
+      g.translate((lo[0] + hi[0]) / 2000, (lo[2] + hi[2]) / 2000, -(lo[1] + hi[1]) / 2000);
       const band = new THREE.Mesh(g, ifaceMats.band), ghost = new THREE.Mesh(g, ifaceMats.ghost), edge = new THREE.LineSegments(new THREE.EdgesGeometry(g), ifaceMats.line);
       ghost.renderOrder = 6; edge.renderOrder = 7;
       for (const m of [band, ghost, edge]) { m.raycast = () => {}; m.userData.iface = true; blockGroup.add(m); }
-    };
-    for (const L of sp.levels) {
-      const sq = sp.iface.filter(c => c[2] === L); if (!sq.length) continue;
-      const lo = [0, 1].map(k => Math.min(...sq.map(c => c[k]))), hi = [0, 1].map(k => Math.max(...sq.map(c => c[k])));
-      if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) === sq.length) add(lo, hi, L);
-      else sq.forEach(c => add(c, c, L));
     }
   }
 
@@ -1935,8 +1902,9 @@
     if (!nb) { createStatus.textContent = T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.'); return; }
     if (custom.tiled) {
       const nO = A && A.overlapCells ? A.overlapCells.length : 0, nSh = (shownParts() || []).filter(p => p[13] === 1).length;
-      const sh = nSh ? T(`ピンクは、上の階が載っている範囲です。そこを含むパネル（${nSh}枚）は、下の階の天井と上の階の床を兼ねる1枚です。上の階の壁は、このパネルの上に直接立ちます（床と天井を2枚重ねにはしていません）。`, `Pink marks where the upper storey stands. The panels there (${nSh}) are each one panel that is both the ceiling below and the floor above. The walls of the upper storey stand directly on them (no second layer is stacked).`) : '';
-      createStatus.textContent = sh + (sh && nO ? ' ' : '') + (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away.`) : '');
+      const sh = nSh ? (nO ? T(`ピンクは、実際に組んだときにパネルが重なる所（${nO}か所、${state.panel.t}mm角）です。階の境目では、上の階の壁の下端が、下の階の天井と上の階の床を兼ねるパネル（${nSh}枚）や下の階の壁の上端と同じ場所に入ります。組むときは、重なる所で上の階の壁の下端を切り欠きます（地震の計算もそう仮定しています。床と天井を2枚重ねにはしていません）。`, `Pink marks where panels overlap once built (${nO} spots, ${state.panel.t} mm cubes). At each storey level the bottom edge of an upper wall takes the same place as the panel that is both the ceiling below and the floor above (${nSh} panels) or the top edge of a lower wall. To build it, the upper wall is notched there (the earthquake simulation assumes so too; no second floor layer is stacked).`)
+        : T(`下の階の天井と上の階の床は、同じパネル（${nSh}枚）を兼ねています（2枚重ねにはしていません）。`, `The ceiling below and the floor above are the same panels (${nSh}); no second layer is stacked.`)) : '';
+      createStatus.textContent = sh + (nO && !sh ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away.`) : '');
       return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
     const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
@@ -1952,7 +1920,7 @@
       `Yellow: it closes as one shell, but in every layout panel corners (${state.panel.t} mm cubes) overlap in ${nOv} place${nOv > 1 ? 's' : ''}. Press “Lay out panels” to see them highlighted.`);
     else head = T('一部の塊は、時間内に組めるかどうか判定できませんでした（灰色）。「パネルを割り付ける」でもう一度試せます。', 'For some shells the check ran out of time (grey). Press “Lay out panels” to try again.');
     const nFl = Math.max(1, ...custom.bodies.filter(b => b.cubes.size).map(b => bodySplit(b).levels.length + 1));
-    const flTxt = nFl > 1 ? T(` ${nFl}階建：上の階が載るピンクの範囲に、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。`, ` ${nFl} storeys: where the upper storey stands (pink) one panel serves as both the ceiling below and the floor above (never two stacked layers).`) : '';
+    const flTxt = nFl > 1 ? T(` ${nFl}階建：階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。ピンクは、実際に組んだときにパネルが重なる所です。`, ` ${nFl} storeys: at each storey level one panel serves as both the ceiling below and the floor above (never two stacked layers). Pink marks where panels overlap once built.`) : '';
     createStatus.textContent = head + T(` 表面 ${F} マス・パネル約 ${Math.round(F / 3)} 枚` + (nb > 1 ? `・${nb}個の塊` : '') + '。', ` Surface ${F} cells, about ${Math.round(F / 3)} panels` + (nb > 1 ? `, ${nb} shells` : '') + '.') + flTxt
       + T(custom.pendingNew ? ' 次にクリックした場所から、別の塊を積み始めます。' : '', custom.pendingNew ? ' Your next click starts a separate shell.' : '');
   }
@@ -2652,7 +2620,7 @@
       <li>ドラッグで視点を回します（地面の下に回り込んで、下から見上げることもできます）。Shiftを押しながらドラッグ（またはホイールを押しながらドラッグ）すると、CADソフトのように視点を平行に移動できます。スクロールで拡大・縮小します。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
-      <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。上の階が下の階に載っている範囲だけがピンクで光り、そこには下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。下の階は床・壁・天井のそろった箱として組み、上の階の壁はそのパネルの上に直接立てます。</li>
+      <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。</li>
       <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「シミュレーション再生」で計算できます（「戻る」で1枚ずつ戻せます。保存すると外した状態も記録されます）。</li>
       <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれ、色はすべて木の色です。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「シミュレーション再生」で地震の揺れを試せます。</li></ul>`,
@@ -2661,7 +2629,7 @@
       <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
       <li><b style="color:#d9a400">黄</b>：1つの殻として組めますが、どの並べ方でも、パネルの角（厚み分の立方体）が2枚で重なる所が残ります。重なりが最も少ない並べ方を探し、割り付けると重なる所だけを光らせて表示します。</li>
       <li>灰色：確認中、または時間内に判定できなかった形です。</li>
-      <li><b style="color:#e0369f">ピンク</b>：「2階建」「3階建」を選んだときの、階と階の境目です。上の階が実際に載っている範囲だけを示します。ここには、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます。割り付けたあとも、パネルのうちその範囲だけをピンクで表示します。</li></ul>
+      <li><b style="color:#e0369f">ピンク</b>：実際に組んだときに、2枚のパネルが同じ場所に入る所（パネルの厚みの角）です。組むときは、どちらか一方を切り欠きます。「2階建」「3階建」では、階の境目で上の階の壁の下端が重なる所に出ます。ブロックの段階では、組めるかどうかの確認が終わると表示されます。</li></ul>
       <p>判定は、考えられるパネルの並べ方をすべて調べています（数理最適化による全探索）。角のほぞはすべて同じ向きに出るため、たとえば平らな台の両端に、向きの違う塔を立てると、隙間なくは閉じられなくなります。</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(f.name)}</h3><p>${esc(f.desc)}</p>` : '<p>この形には説明がありません。</p>'; },
     model: () => `<h3>地震の計算の方法と根拠</h3>
@@ -2741,7 +2709,7 @@
       <li>Drag to orbit the view (you can also go below the ground and look up). Shift+drag (or drag with the middle button) moves the view, as in CAD software. Scroll to zoom.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
-      <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. Only the area where one storey stands on the one below glows pink: one panel there is both the ceiling below and the floor above (never two stacked layers). The lower storey is a complete box; the walls of the storey above stand directly on that panel.</li>
+      <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey).</li>
       <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Undo” puts them back one by one; saving keeps the panels taken out).</li>
       <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, all in a wood colour.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use “Play simulation” on the right to test the form in an earthquake.</li></ul>`,
@@ -2750,7 +2718,7 @@
       <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
       <li><b style="color:#d9a400">Yellow</b>: it closes as one shell, but in every layout some panel corners (a cube one thickness wide) end up shared by two panels. The layout with the fewest overlaps is used, and after “Lay out panels” only the overlapping spots glow.</li>
       <li>Grey: still checking, or the check ran out of time.</li>
-      <li><b style="color:#e0369f">Pink</b>: with “2 storeys” or “3 storeys”, only the area where the upper storey actually stands on the lower one. One panel there serves as both the ceiling below and the floor above; after the layout only that area of those panels stays pink.</li></ul>
+      <li><b style="color:#e0369f">Pink</b>: where two panels take the same place once built (a cube one thickness wide); one of them is cut away there. With “2 storeys” or “3 storeys” these are where the bottom edges of the upper walls meet the storey level. On the blocks they appear once the layout check has finished.</li></ul>
       <p>The check searches every possible layout of the panels (exhaustive search by mathematical optimisation). The finger joints at the corners all lean the same way, so, for example, towers at opposite ends of a flat base cannot both be closed exactly.</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(formName(f))}</h3><p>${esc(formDesc(f))}</p>` : '<p>No description for this form.</p>'; },
     model: () => `<h3>How the earthquake test works</h3>

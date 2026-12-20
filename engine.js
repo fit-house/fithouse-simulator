@@ -527,7 +527,7 @@
   }
   const hSquares = p => tileGeom([p[6] / 6, p[7] / 6, p[8] / 6], p.slice(0, 3), p.slice(3, 6)).squares
     .map(sq => { const [n, r] = sq.split(':'); return n === '2' ? r.split(',').map(Number) : null; });
-  // partsPer[i]: offset-0 layout of split.units[i]  ->  the body's panels (offset 0 for the body, storeys lifted)
+  // partsPer[i]: offset-0 layout of split.units[i]  ->  the body's panels (offset 0 for the body)
   function joinStoreys(cubes, split, partsPer) {
     const set = new Set(cubes.map(k3)), keep = [], upperFloor = new Set();
     split.units.forEach((u, i) => {
@@ -539,10 +539,13 @@
         keep.push([p, u.s, q]);
       }
     });
+    // upper storeys first: where an upper wall's bottom edge takes the same cell as the panels below, the later panel
+    // (the shared panel or a lower wall) keeps it — the upper wall is the one notched there
+    keep.sort((x, y) => y[1] - x[1]);
     return keep.map(([p, s, q]) => {
       const L = split.levels[s];
       const shared = L != null && q.some(c => c && c[2] === L && set.has(k3(c)) && !upperFloor.has(k3(c)));
-      const r = [...p.slice(0, 8), p[8] + s, p[9] || 0, 0, 0, s];
+      const r = [...p.slice(0, 8), p[8], p[9] || 0, 0, 0, 0];   // not lifted: the upper walls reach into the shared panel's layer, like a corner of one box
       if (shared) r.push(1);
       return r;
     });

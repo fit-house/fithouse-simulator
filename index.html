@@ -400,6 +400,11 @@
     border-color: var(--ink-thumb);
   }
 
+  .storey-opts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .storey-opts .tool-pill { height: 28px; font-size: 12px; padding: 0 10px; }
+  .storey-opts .tool-pill[hidden] { display: none; }
+  html.phone .storey-opts { gap: 4px; }
+
   .wood-dot {
     width: 14px;
     height: 14px;
@@ -900,6 +905,9 @@
   .asm-break .bc { height: 24px; border-radius: 6px; background: var(--bg-page); display: flex; align-items: center; justify-content: center; font-family: var(--font-num); font-weight: 700; color: var(--ink-primary); }
   .asm-break .bc.zero { color: var(--ink-muted); font-weight: 500; }
   .asm-break .bt { background: var(--bg-tray); }
+  .asm-break .bs { background: #ffe1f4; color: #c2268a; }
+  .asm-break .bnote { display: flex; gap: 6px; align-items: flex-start; font-size: 11px; color: var(--ink-caption); line-height: 1.5; padding-top: 4px; }
+  .asm-break .bnote i { flex: 0 0 10px; height: 10px; margin-top: 3px; border-radius: 3px; background: #ff4fd8; }
   #asmPanel .metrics-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
   #asmPanel .metric-val { overflow-wrap: anywhere; }
   #asmBreakBox[hidden], #asmStepsBox[hidden] { display: none; }
@@ -920,6 +928,8 @@
   .asm-steps li .sl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .asm-steps li .sw { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   .asm-steps li .sw.no { background: transparent; }
+  .asm-steps li.sh .sn { color: #d6339f; }
+  .asm-steps li.sh.cur .sn { color: #ff9ee0; }
   .asm-steps li.grp { cursor: default; background: none; color: var(--ink-caption); font-weight: 700; font-size: 11px; padding: 8px 8px 2px; display: block; }
   .asm-actions { padding: 12px 20px 16px; border-top: 1px solid var(--bg-tray); display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; flex-shrink: 0; background: var(--bg-card); }
   .asm-actions .shake-btn { margin: 0; min-width: 0; white-space: nowrap; }
@@ -1344,6 +1354,15 @@
             </button>
             <button class="ghost-btn" id="snapBtn" aria-pressed="false" hidden>3マス単位に揃える：オフ</button>
             <button class="ghost-btn" id="addBodyBtn" hidden>＋ 別の塊として積む</button>
+          </div>
+        </div>
+
+        <div class="storey-box" id="storeyBox" hidden>
+          <span class="field-label" id="storeyLabel">階の分け方</span>
+          <div class="storey-opts" role="group" aria-labelledby="storeyLabel">
+            <button class="tool-pill active" data-floors="1" aria-pressed="true">吹き抜け</button>
+            <button class="tool-pill" data-floors="2" aria-pressed="false">2階建</button>
+            <button class="tool-pill" data-floors="3" aria-pressed="false">3階建</button>
           </div>
         </div>
 

@@ -219,6 +219,14 @@
   const clipPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
   const WOOD = new THREE.Color(0xd8b98f), WEAK = new THREE.Color(0xeb4721), EDGE = new THREE.Color(0x5a4430), EDGE_W = new THREE.Color(0x99240b);
   const BODY_TONES = [1.0, 0.9, 0.96, 0.86];
+  const SHARED_COL = new THREE.Color(1.0, 0.5, 0.84);    // storeys: the one panel that is the ceiling below and the floor above
+  // number of storeys of a layout (storey s of a body is lifted by s thicknesses; only layouts with shared panels have them)
+  function storeysOf(parts) {
+    if (!parts || !parts.some(p => p[13] === 1)) return 1;
+    const lo = new Map(), hi = new Map();
+    parts.forEach(p => { const b = p[9] || 0, z = p[12] || 0; lo.set(b, Math.min(lo.has(b) ? lo.get(b) : z, z)); hi.set(b, Math.max(hi.has(b) ? hi.get(b) : z, z)); });
+    return 1 + Math.max(...[...lo.keys()].map(b => hi.get(b) - lo.get(b)));
+  }
 
   const partShape = new THREE.Shape(FH.PROFILE.map(([x, y]) => new THREE.Vector2(x, y)));
   const extr = new THREE.ExtrudeGeometry(partShape, { depth: 100, bevelEnabled: false });
@@ -367,11 +375,11 @@
     SEC.ovN = 0; const sb = document.getElementById('buildStepInfo'); if (sb) sb.hidden = true;
     if (stepArrow) stepArrow.visible = false;
     if (A) {
-      if (A.ovl) {
+      for (const G of [A.ovl, A.shared]) if (G) {
         const geos = new Set(), mats = new Set();
-        A.ovl.traverse(o => { if (o.geometry) geos.add(o.geometry); if (o.material) mats.add(o.material); });
+        G.traverse(o => { if (o.geometry) geos.add(o.geometry); if (o.material) mats.add(o.material); });
         geos.forEach(g => g.dispose()); mats.forEach(m => m.dispose());
-        assemblyGroup.remove(A.ovl);
+        assemblyGroup.remove(G);
       }
       assemblyGroup.remove(A.mesh); assemblyGroup.remove(A.cut); assemblyGroup.remove(A.edges);
       A.mesh.material.dispose(); A.edges.material.dispose(); A.cut.material.dispose();
@@ -466,6 +474,22 @@
       }
       assemblyGroup.add(grp); A.ovl = grp; A.ovlFill = fill;
     }
+    // storeys: the panels that are the ceiling below and the floor above glow pink, also through the walls around them
+    const shared = []; asm.order.forEach((pi, n) => { if (parts[pi][13] === 1) shared.push([pi, n]); });
+    if (shared.length) {
+      const grp = new THREE.Group();
+      const ghost = new THREE.MeshBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false, clippingPlanes: [] });
+      const line = new THREE.LineBasicMaterial({ color: 0xff2bc4, transparent: true, opacity: 0.75, depthTest: false, clippingPlanes: [] });
+      for (const [pi, n] of shared) {
+        const cs = FH.partCells(parts[pi]), o = FH.partOff(parts[pi]);
+        const lo = [0, 1, 2].map(k => Math.min(...cs.map(c => FH.realX(metric, c[k], o[k])))), hi = [0, 1, 2].map(k => Math.max(...cs.map(c => FH.realX(metric, c[k] + 1, o[k]))));
+        const a = map(lo[0], lo[1], lo[2]), b = map(hi[0], hi[1], hi[2]);
+        const box = new THREE.BoxGeometry(Math.abs(b[0] - a[0]) - 0.004, Math.abs(b[1] - a[1]), Math.abs(b[2] - a[2]) - 0.004), ctr = [0, 1, 2].map(k => (a[k] + b[k]) / 2);
+        const m = new THREE.Mesh(box, ghost); m.position.set(...ctr); m.renderOrder = 18; m.userData.step = n; grp.add(m);
+        const e = new THREE.LineSegments(new THREE.EdgesGeometry(box), line); e.position.set(...ctr); e.renderOrder = 19; e.userData.step = n; grp.add(e);
+      }
+      assemblyGroup.add(grp); A.shared = grp;
+    }
     Object.assign(current, { parts, order: asm.order, complete: asm.complete, removable: asm.removable, core: asm.core, asm, dimsMM: ext.size, nBodies: new Set(parts.map(p => p[9] || 0)).size });
     if (!opts.keepCamera) frame([ext.size[0] / 1000, ext.size[2] / 1000, ext.size[1] / 1000]);
     state.buildStep = parts.length;
@@ -505,6 +529,7 @@
     const tmp = new THREE.Color(), tmpE = new THREE.Color();
     A.order.forEach((pi, n) => {
       tmp.copy(WOOD).multiplyScalar(BODY_TONES[A.bodies[pi] % BODY_TONES.length]); tmpE.copy(EDGE);
+      if (A.parts[pi][13] === 1) tmp.copy(SHARED_COL);
       if (rel) { if (rel[pi] > 0.5) { relColor(rel[pi], tmp); if (rel[pi] > 10) tmpE.copy(EDGE_W); } }
       else if (w && w[pi] > 0.35) { const t = Math.min(1, (w[pi] - 0.35) / 0.4); tmp.lerp(WEAK, (0.35 + 0.65 * t) * 0.6); tmpE.lerp(EDGE_W, t * 0.6); }
       for (let k = 0; k < NV; k++) { const o = 3 * (n * NV + k); col[o] = tmp.r; col[o + 1] = tmp.g; col[o + 2] = tmp.b; }
@@ -517,6 +542,7 @@
     }
     A.g.getAttribute('color').needsUpdate = true; A.eg.getAttribute('color').needsUpdate = true;
     A.g.setDrawRange(0, state.buildStep * NV); A.eg.setDrawRange(0, state.buildStep * NE);
+    if (A.shared) A.shared.children.forEach(o => { o.visible = o.userData.step < state.buildStep && !rel; });
     updateStepArrow();
     const si = stepInfoText(), box = $('buildStepInfo');
     if (si) { box.hidden = false; box.innerHTML = esc(si.main) + (si.warn ? ` · <span class="warn">${esc(si.warn)}</span>` : ''); box.style.bottom = state.sectionCut ? '132px' : '78px'; } else box.hidden = true;
@@ -536,8 +562,8 @@
     else clipPlane.set(new THREE.Vector3(0, 0, -1), c + assemblyGroup.position.z);
     const planes = on ? [clipPlane] : [];
     SEC.plane.set(clipPlane.normal.x, clipPlane.normal.y, clipPlane.normal.z, clipPlane.constant); SEC.group.copy(assemblyGroup.position);
-    if (A) { A.mesh.material.clippingPlanes = planes; A.edges.material.clippingPlanes = planes; A.cut.material.clippingPlanes = planes; A.cut.visible = on; if (A.ovl) A.ovl.children.forEach(o => { o.material.clippingPlanes = planes; }); }
-    if (blockGroup) Object.values(blockMats).concat([blockEdgeMat, activeEdgeMat]).forEach(m => { m.clippingPlanes = planes; m.clipShadows = true; });
+    if (A) { A.mesh.material.clippingPlanes = planes; A.edges.material.clippingPlanes = planes; A.cut.material.clippingPlanes = planes; A.cut.visible = on; if (A.ovl) A.ovl.children.forEach(o => { o.material.clippingPlanes = planes; }); if (A.shared) A.shared.children.forEach(o => { o.material.clippingPlanes = planes; }); }
+    if (blockGroup) Object.values(blockMats).concat([blockEdgeMat, activeEdgeMat, ifaceMats.band, ifaceMats.ghost, ifaceMats.line]).forEach(m => { m.clippingPlanes = planes; m.clipShadows = true; });
     sectionBar.hidden = !on;
   }
 
@@ -1123,23 +1149,29 @@
     $('asmBreakBox').hidden = false; $('asmStepsBox').hidden = false;
     if (sig !== asmSig) {
       asmSig = sig; $('asmScroll').scrollTop = 0;
-      const rows = new Map(); let warnN = 0;   // storey -> [floor, wall, ceiling]
+      const rows = new Map(); let warnN = 0;   // storey -> [floor, wall, ceiling, ceilings that are the next tier's floor (pink)]
       const descs = []; for (let i = 1; i <= n; i++) descs.push(stepDesc(i));
-      descs.forEach(dd => {
+      const isShared = i => { const pi = A.order[i]; return pi != null && A.parts[pi] && A.parts[pi][13] === 1; };
+      let nShared = 0;
+      descs.forEach((dd, i) => {
         if (!dd) return; if (dd.warn.length) warnN++;
         const inf = dd.inf; if (inf.role == null) return;
         const st = inf.storey || 1, col = inf.role === 1 ? 1 : inf.role === 2 ? 2 : 0;
-        if (!rows.has(st)) rows.set(st, [0, 0, 0]); rows.get(st)[col]++;
+        if (!rows.has(st)) rows.set(st, [0, 0, 0, 0]); rows.get(st)[col]++;
+        if (isShared(i) && st > 1) { nShared++; if (!rows.has(st - 1)) rows.set(st - 1, [0, 0, 0, 0]); rows.get(st - 1)[3]++; }
       });
       const br = $('asmBreak'); let h = '';
       if (rows.size) {
         h += `<span></span><span class="bh">${T('床', 'Floor')}</span><span class="bh">${T('壁', 'Wall')}</span><span class="bh">${T('天井', 'Ceiling')}</span>`;
         const tot = [0, 0, 0];
-        [...rows.keys()].sort((a, b) => a - b).forEach(st => { const r = rows.get(st); r.forEach((v, i) => tot[i] += v);
-          h += `<span class="br">${T(st + '層目', 'Tier ' + st)}</span>` + r.map(v => `<span class="bc${v ? '' : ' zero'}">${v}</span>`).join(''); });
+        [...rows.keys()].sort((a, b) => a - b).forEach(st => { const r = rows.get(st); for (let i = 0; i < 3; i++) tot[i] += r[i];
+          h += `<span class="br">${T(st + '層目', 'Tier ' + st)}</span>` + r.slice(0, 3).map((v, i) => i === 2 && r[3]
+            ? `<span class="bc bs" title="${T(`${st + 1}層目の床と兼ねる1枚（合計では床に数えます）`, `the same panels as the floor of tier ${st + 1} (counted once, as floors)`)}">${v + r[3]}</span>`
+            : `<span class="bc${v ? '' : ' zero'}">${v}</span>`).join(''); });
         const other = n - tot[0] - tot[1] - tot[2];
         if (rows.size > 1) h += `<span class="br">${T('合計', 'Total')}</span>` + tot.map(v => `<span class="bc bt">${v}</span>`).join('');
         if (other > 0) h += `<span class="br" style="grid-column:1 / -1">${T(`ほかに、まとめて組む部分 ${other}枚`, `plus ${other} panels that go in together`)}</span>`;
+        if (nShared) h += `<span class="bnote" style="grid-column:1 / -1"><i></i>${T(`ピンクの${nShared}枚は、下の層の天井と上の層の床を兼ねる1枚です（合計では床として1回だけ数えます）。`, `The ${nShared} pink panels are each both the ceiling below and the floor above (counted once, as floors).`)}</span>`;
       } else h = `<span class="br" style="grid-column:1 / -1">${T(`パネル ${n}枚`, `${n} panels`)}</span>`;
       br.innerHTML = h;
       // steps, grouped by tier
@@ -1147,7 +1179,7 @@
       descs.forEach((dd, i) => {
         const st = dd && dd.inf.role != null && !dd.inf.core ? (dd.inf.storey || 1) : null;
         if (st != null && st !== lastSt && rows.size > 1) { const g = document.createElement('li'); g.className = 'grp'; g.textContent = T(`${st}層目`, `Tier ${st}`); ol.appendChild(g); lastSt = st; }
-        const li = document.createElement('li'); li.dataset.k = i + 1;
+        const li = document.createElement('li'); li.dataset.k = i + 1; if (isShared(i)) li.classList.add('sh');
         const lab = dd ? (dd.role || (dd.inf.core ? T('まとめて組む部分', 'Interlocked group') : T('パネル', 'Panel'))) + ' · ' + dd.how.split('：')[0].split(':')[0] : T('パネル', 'Panel');
         li.innerHTML = `<span class="sn">${i + 1}</span><span class="sl">${esc(lab)}</span><span class="sw${dd && dd.warn.length ? '' : ' no'}"></span>`;
         if (dd && dd.warn.length) li.title = dd.warn.join(' · ');
@@ -1277,7 +1309,8 @@
     if (!stageNameInput.hidden) { /* editing name */ } else stageFormName.textContent = current ? current.title : '';
     const pp = metric.panel;
     const nOut = !hasParts ? 0 : state.mode === 'create' ? (custom.tiled ? custom.removed.length : 0) : (() => { const f = current.sel && Store.get(current.sel.owner, current.sel.id); return f && f.data.removedParts ? f.data.removedParts.length : 0; })();
-    stageFormDim.textContent = hasParts ? T(`${n}枚 · ${nOut ? (current.nBodies > 1 ? current.nBodies + '個の塊' : '1つの殻') + `（${nOut}枚外した状態）` : current.nBodies > 1 ? current.nBodies + '個の塊' : '1つの閉じた殻'} · パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`, `${n} panels · ${nOut ? (current.nBodies > 1 ? current.nBodies + ' shells' : 'one shell') + ` (${nOut} taken out)` : current.nBodies > 1 ? current.nBodies + ' shells' : 'one closed shell'} · panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`) : T(`パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}mm`, `Panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])} mm`);
+    const nFl = hasParts ? storeysOf(current.parts) : 1, flJ = nFl > 1 ? ` · ${nFl}階建` : '', flE = nFl > 1 ? ` · ${nFl} storeys` : '';
+    stageFormDim.textContent = hasParts ? T(`${n}枚 · ${nOut ? (current.nBodies > 1 ? current.nBodies + '個の塊' : '1つの殻') + `（${nOut}枚外した状態）` : current.nBodies > 1 ? current.nBodies + '個の塊' : nFl > 1 ? '' : '1つの閉じた殻'}${nFl > 1 && (nOut || current.nBodies > 1) ? flJ : nFl > 1 ? flJ.slice(3) : ''} · パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`, `${n} panels · ${nOut ? (current.nBodies > 1 ? current.nBodies + ' shells' : 'one shell') + ` (${nOut} taken out)` : current.nBodies > 1 ? current.nBodies + ' shells' : nFl > 1 ? '' : 'one closed shell'}${nFl > 1 && (nOut || current.nBodies > 1) ? flE : nFl > 1 ? flE.slice(3) : ''} · panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`) : T(`パネル${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}mm`, `Panel ${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])} mm`);
     formHelpBtn.hidden = !(state.mode === 'gallery' && current && presetKey(current.sel));
 
     buildOrderSlider.max = Math.max(0, n);
@@ -1420,6 +1453,7 @@
     const f = Store.get(sel.owner, sel.id), tag = sel.owner + '/' + sel.id;
     if (!f || !f.data || !f.data.parts || (f.data.layoutOpt || 0) >= LAYOUT_V || optimizing.has(tag)) return;
     if (f.data.removedParts && f.data.removedParts.length) return;      // panels taken out on purpose: keep that layout as it is
+    if (f.data.floors > 1 || f.data.parts.some(p => p[13] === 1)) return;   // storeys: laid out storey by storey when built, keep it
     optimizing.add(tag);
     try {
       const b = f.data.preset && builtin(f.data.preset);
@@ -1559,6 +1593,8 @@
         : FH.partsToBodies(current.parts).map(b => ({ cubes: b.cubes, off: b.off, locked: true })));
     const removedParts = state.mode === 'create' && custom.tiled ? custom.tiled.filter(p => custom.removed.includes(pkey(p))) : f && f.data && f.data.removedParts ? f.data.removedParts : [];
     const payload = { format: 'fithouse-v1', name: current.title || 'fithouse', panel: [state.panel.a, state.panel.t], parts: current.parts, bodies };
+    const floors = f && f.data && f.data.floors ? f.data.floors : state.mode === 'create' && custom.floors > 1 && maxTiers() > 1 ? Math.min(custom.floors, maxTiers()) : 0;
+    if (floors > 1) payload.floors = floors;
     if (removedParts.length) payload.removedParts = removedParts;
     const safeName = (current.title || 'fithouse').replace(/[\\/:*?"<>|]/g, '_');
     downloadBlob(safeName + '.json', JSON.stringify(payload, null, 2), 'application/json');
@@ -1625,8 +1661,8 @@
       const f = sel && Store.get(sel.owner, sel.id);
       if (f) {
         stageActions.appendChild(actionBtn(T('名前を変更', 'Rename'), showRename));
-        stageActions.appendChild(actionBtn(T('形を編集', 'Edit form'), () => openEditor({ name: formTitle(f), parts: f.data.parts, bodies: f.data.bodies, removedParts: f.data.removedParts, id: f.id, owner: f.owner })));
-        stageActions.appendChild(actionBtn(T('複製', 'Duplicate'), () => openEditor({ name: formTitle(f) + T(' のコピー', ' (copy)'), parts: f.data.parts, bodies: f.data.bodies, removedParts: f.data.removedParts, id: null })));
+        stageActions.appendChild(actionBtn(T('形を編集', 'Edit form'), () => openEditor({ name: formTitle(f), parts: f.data.parts, bodies: f.data.bodies, floors: f.data.floors, removedParts: f.data.removedParts, id: f.id, owner: f.owner })));
+        stageActions.appendChild(actionBtn(T('複製', 'Duplicate'), () => openEditor({ name: formTitle(f) + T(' のコピー', ' (copy)'), parts: f.data.parts, bodies: f.data.bodies, floors: f.data.floors, removedParts: f.data.removedParts, id: null })));
         stageActions.appendChild(delBtn(() => Store.remove(f)));
       }
     }
@@ -1659,13 +1695,15 @@
       if (!obj || !Array.isArray(obj.parts) || !obj.parts.length || !obj.parts.every(p => Array.isArray(p) && p.length >= 10 && p.every(Number.isFinite))) {
         throw new Error(T('有効なFitHouse JSONデータではありません。', 'Not a valid FitHouse JSON file.'));
       }
-      const parts = obj.parts.map(p => p.length >= 13 ? p.slice(0, 13) : [...p.slice(0, 10), ...FH.partOff(p)]);
+      const keepPart = p => p.length >= 13 ? (p[13] === 1 ? p.slice(0, 14) : p.slice(0, 13)) : [...p.slice(0, 10), ...FH.partOff(p)];
+      const parts = obj.parts.map(keepPart);
       const name = String(obj.name || file.name.replace(/\.json$/i, '') || T('読み込んだ形', 'Imported form')).slice(0, 40);
       const panel = Array.isArray(obj.panel) && obj.panel.length === 2 && Number.isFinite(obj.panel[0]) && Number.isFinite(obj.panel[1]) ? obj.panel : [state.panel.a, state.panel.t];
       const data = { name, parts, panel };
       if (Array.isArray(obj.bodies)) data.bodies = obj.bodies;
       if (Array.isArray(obj.removedParts) && obj.removedParts.every(p => Array.isArray(p) && p.length >= 10 && p.every(Number.isFinite)))
-        data.removedParts = obj.removedParts.map(p => p.length >= 13 ? p.slice(0, 13) : [...p.slice(0, 10), ...FH.partOff(p)]);
+        data.removedParts = obj.removedParts.map(keepPart);
+      if (obj.floors > 1 && obj.floors <= 3) data.floors = Math.round(obj.floors);
       const r = await Store.save(null, data);
       await selectForm({ kind: 'saved', id: r.id, owner: r.owner });
     } catch (e) {
@@ -1674,7 +1712,7 @@
   });
 
   // ------------------------------------------------------------------ create mode (blocks on the lattice, several bodies)
-  const custom = { id: null, owner: null, bodies: [], active: 0, history: [], future: [], pendingNew: false, tiled: null, removed: [], retake: [], removeMode: false };
+  const custom = { id: null, owner: null, bodies: [], active: 0, history: [], future: [], pendingNew: false, tiled: null, removed: [], retake: [], removeMode: false, floors: 1 };
   // block colours by tiling check: blue = panels can close it, red = they cannot, wood = still checking
   const STATUS_COL = { ok: 0x4f86e8, ng: 0xeb4721, overlap: 0xf2c230, checking: 0xd8b98f, unknown: 0xb9b4bf };
   const blockMats = {};
@@ -1726,7 +1764,7 @@
     return out;
   }
   function renderBlocks() {
-    if (blockGroup) assemblyGroup.remove(blockGroup);
+    if (blockGroup) { assemblyGroup.remove(blockGroup); blockGroup.children.forEach(o => { if (o.userData.iface) o.geometry.dispose(); }); }
     blockGroup = new THREE.Group(); const geo = blockGeo();
     custom.bodies.forEach((b, bi) => {
       for (const s of b.cubes) {
@@ -1735,20 +1773,60 @@
         m.add(new THREE.LineSegments(boxEdges, bi === custom.active && custom.bodies.length > 1 ? activeEdgeMat : blockEdgeMat));
         blockGroup.add(m);
       }
+      addIfaceGlow(b);
     });
     assemblyGroup.add(blockGroup);
     if (state.sectionCut) applySection();
+  }
+  // storeys: where one storey stands on the one below, the shared ceiling / floor glows pink (seen through the blocks)
+  const IFACE_PINK = 0xff4fd8;
+  const ifaceMats = { band: new THREE.MeshBasicMaterial({ color: IFACE_PINK, transparent: true, opacity: 0.85 }),
+    ghost: new THREE.MeshBasicMaterial({ color: IFACE_PINK, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }),
+    line: new THREE.LineBasicMaterial({ color: 0xff2bc4, transparent: true, opacity: 0.9, depthTest: false }) };
+  function addIfaceGlow(b) {
+    const sp = bodySplit(b); if (!sp.iface.length) return;
+    const s = state.panel.a / 1000, th = Math.max(0.03, state.panel.t / 1000), pad = 0.012;
+    const add = (lo, hi, L) => {     // cells lo..hi (inclusive) in x, y at level L: one flat slab, a hair wider than the blocks
+      const p0 = cubeToDisp([lo[0], lo[1], L], b.off), p1 = cubeToDisp([hi[0], hi[1], L], b.off);
+      const g = new THREE.BoxGeometry(p1[0] - p0[0] + s + 2 * pad, th, p0[2] - p1[2] + s + 2 * pad);
+      g.translate((p0[0] + p1[0]) / 2, p0[1] - s / 2, (p0[2] + p1[2]) / 2);
+      const band = new THREE.Mesh(g, ifaceMats.band), ghost = new THREE.Mesh(g, ifaceMats.ghost), edge = new THREE.LineSegments(new THREE.EdgesGeometry(g), ifaceMats.line);
+      ghost.renderOrder = 6; edge.renderOrder = 7;
+      for (const m of [band, ghost, edge]) { m.raycast = () => {}; m.userData.iface = true; blockGroup.add(m); }
+    };
+    for (const L of sp.levels) {
+      const sq = sp.iface.filter(c => c[2] === L); if (!sq.length) continue;
+      const lo = [0, 1].map(k => Math.min(...sq.map(c => c[k]))), hi = [0, 1].map(k => Math.max(...sq.map(c => c[k])));
+      if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) === sq.length) add(lo, hi, L);
+      else sq.forEach(c => add(c, c, L));
+    }
   }
 
   // ---- automatic tiling check (runs after every edit, in the background worker)
   const checkCache = new Map();     // cubesKey -> {status, reason, parts}
   const cubesKey = b => [...b.cubes].sort().join(';');
-  function bodyStatus(b) {
-    const c = checkCache.get(cubesKey(b));
-    if (c && c.relaxPending) return { status: 'checking' };
-    if (b.base) return c && c.status === 'overlap' ? c : { status: 'ok' };
-    return c || { status: 'checking' };
+  // storeys (2階建・3階建): the shells actually laid out for a body — one per storey piece, or the whole body
+  function bodySplit(b) {
+    const key = custom.floors + '|' + cubesKey(b);
+    if (b._split && b._split.key === key) return b._split.sp;
+    const sp = FH.storeySplit([...b.cubes].map(s => s.split(',').map(Number)), custom.floors);
+    sp.units.forEach(u => { u.key = u.cubes.map(k3).sort().join(';'); });
+    b._split = { key, sp }; return sp;
   }
+  function joinBase(b, sp, partsPer) {
+    if (!sp.levels.length) return partsPer[0];
+    return FH.joinStoreys([...b.cubes].map(s => s.split(',').map(Number)), sp, partsPer);
+  }
+  function bodyStatus(b) {
+    const cs = bodySplit(b).units.map(u => checkCache.get(u.key));
+    if (cs.some(c => c && c.relaxPending)) return { status: 'checking' };
+    const ovs = cs.filter(c => c && c.status === 'overlap');
+    const ov = ovs.length === 1 && cs.length === 1 ? ovs[0] : ovs.length ? { status: 'overlap', overlaps: ovs.flatMap(c => c.overlaps || []) } : null;
+    if (b.base) return ov || { status: 'ok' };
+    if (cs.some(c => !c)) return { status: 'checking' };
+    return cs.find(c => c.status === 'ng') || cs.find(c => c.status === 'unknown') || ov || { status: 'ok' };
+  }
+  const maxTiers = () => Math.max(1, ...custom.bodies.filter(b => b.cubes.size).map(b => FH.storeyLevels([...b.cubes].map(s => s.split(',').map(Number)), 3).length + 1));
   let checkTimer = null, checkRunning = false, checkSeq = 0;
   // cache entries: exact layout -> 'ok'; none -> 'ng' + relaxPending, then the layout with the fewest overlapping
   // corner cubes -> 'overlap' (yellow), or 'ng' if even that fails
@@ -1762,7 +1840,9 @@
     if (checkRunning) { tilePool.cancel(); checkRunning = false; }
     for (const b of custom.bodies) {
       if (b.base || !b.cubes.size) continue;
-      const key = cubesKey(b);
+      const sp = bodySplit(b), bkey = cubesKey(b), fl = custom.floors;
+      for (const u of sp.units) {
+      const key = u.key;
       let c = checkCache.get(key);
       for (let pass = 0; pass < 2 && (!c || c.relaxPending); pass++) {
         const cubes = keyCubes(key);
@@ -1781,15 +1861,20 @@
         if (!custom.tiled) { renderBlocks(); refreshCreateStatus(); }
       }
       if (seq !== checkSeq) return;
-      if ((c.status === 'ok' || c.status === 'overlap') && cubesKey(b) === key) b.base = c.parts;
+      }
+      const cs = sp.units.map(u => checkCache.get(u.key));
+      if (cubesKey(b) === bkey && custom.floors === fl && cs.every(c => c && (c.status === 'ok' || c.status === 'overlap'))) { b.base = joinBase(b, sp, cs.map(c => c.parts)); b.baseKey = fl + '|' + bkey; }
       if (!custom.tiled) { renderBlocks(); refreshCreateStatus(); }
     }
     if (seq === checkSeq && !custom.tiled) { renderBlocks(); refreshCreateStatus(); }
   }
 
-  function snapshotBodies() { return custom.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base })); }
+  function snapshotBodies() { return custom.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey })); }
   function pushHistory() { custom.history.push({ bodies: snapshotBodies(), active: custom.active }); if (custom.history.length > 100) custom.history.shift(); custom.future = []; updateHistoryBtns(); }
-  function restoreSnap(h) { custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base })); custom.active = h.active; customChanged(); }
+  function restoreSnap(h) {
+    custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey }));
+    custom.bodies.forEach(b => { if (b.base && b.baseKey && b.baseKey !== custom.floors + '|' + cubesKey(b)) b.base = null; });   // laid out for another number of storeys
+    custom.active = h.active; customChanged(); }
   function undo() {
     if (custom.tiled && custom.removed.length) { stopShake(); custom.retake.push(custom.removed.pop()); showTiled(); return; }   // after taking panels out, undo puts the last one back
     if (!custom.history.length) return; custom.future.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.history.pop()); updateHistoryBtns(); }
@@ -1798,7 +1883,7 @@
     if (!custom.future || !custom.future.length || (custom.tiled && custom.removed.length)) return; custom.history.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.future.pop()); updateHistoryBtns(); }
   function updateHistoryBtns() { const u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn'); if (u) u.disabled = !custom.history.length && !(custom.tiled && custom.removed.length); if (r) r.disabled = !(custom.future && custom.future.length) && !(custom.tiled && custom.retake.length); }
 
-  function surfaceCount(b) { return FH.surfaceOf([...b.cubes].map(s => s.split(',').map(Number))).size; }
+  function surfaceCount(b) { const sp = bodySplit(b); return sp.units.reduce((n, u) => n + FH.surfaceOf(u.cubes).size, 0) - sp.iface.length; }
   function updateTileBtn() {
     const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
     const busy = tileBusy;
@@ -1811,14 +1896,33 @@
     else if (st.some(x => x.status === 'checking')) tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels');
     else { tileBtnText.textContent = T('パネルを割り付ける', 'Lay out panels'); tileBtn.classList.add('ready'); }
   }
+  // ---- storeys: offered once blocks are stacked two or three 3-cell tiers high
+  const storeyBox = $('storeyBox');
+  function updateStoreyUI() {
+    if (!storeyBox) return;
+    const n = state.mode === 'create' ? maxTiers() : 1;
+    storeyBox.hidden = n < 2;
+    const eff = Math.min(custom.floors, n);
+    storeyBox.querySelectorAll('[data-floors]').forEach(btn => {
+      const f = +btn.dataset.floors; btn.hidden = f > n;
+      btn.classList.toggle('active', f === eff); btn.setAttribute('aria-pressed', String(f === eff));
+    });
+  }
+  if (storeyBox) storeyBox.querySelectorAll('[data-floors]').forEach(btn => btn.addEventListener('click', () => {
+    const f = +btn.dataset.floors; if (Math.min(custom.floors, maxTiers()) === f && custom.floors === f) return;
+    custom.floors = f;
+    custom.bodies.forEach(b => { if (FH.storeyLevels([...b.cubes].map(s => s.split(',').map(Number)), 3).length) { b.base = null; b.optimized = false; } });
+    customChanged();
+  }));
   function refreshCreateStatus(msg) {
-    updateTileBtn();
+    updateTileBtn(); updateStoreyUI();
     if (msg) { createStatus.textContent = msg; return; }
     const nb = custom.bodies.filter(b => b.cubes.size).length;
     if (!nb) { createStatus.textContent = T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.'); return; }
     if (custom.tiled) {
-      const nO = A && A.overlapCells ? A.overlapCells.length : 0;
-      createStatus.textContent = nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away.`) : '';
+      const nO = A && A.overlapCells ? A.overlapCells.length : 0, nSh = (shownParts() || []).filter(p => p[13] === 1).length;
+      const sh = nSh ? T(`ピンクのパネル（${nSh}枚）は、下の階の天井と上の階の床を兼ねる1枚です。上の階の壁は、このパネルの上に直接立ちます（床と天井を2枚重ねにはしていません）。`, `The pink panels (${nSh}) are each one panel that is both the ceiling below and the floor above. The walls of the upper storey stand directly on them (no second layer is stacked).`) : '';
+      createStatus.textContent = sh + (sh && nO ? ' ' : '') + (nO ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away.`) : '');
       return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
     const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
@@ -1833,8 +1937,10 @@
     else if (nOk + ovs.length === nb) head = T(`黄：1つの殻として組めますが、どの並べ方でも、パネルの角（${state.panel.t}mm角）が${nOv}か所で重なります。「パネルを割り付ける」で、重なる所を光らせて表示します。`,
       `Yellow: it closes as one shell, but in every layout panel corners (${state.panel.t} mm cubes) overlap in ${nOv} place${nOv > 1 ? 's' : ''}. Press “Lay out panels” to see them highlighted.`);
     else head = T('一部の塊は、時間内に組めるかどうか判定できませんでした（灰色）。「パネルを割り付ける」でもう一度試せます。', 'For some shells the check ran out of time (grey). Press “Lay out panels” to try again.');
-    createStatus.textContent = head + T(` 表面 ${F} マス・パネル約 ${Math.round(F / 3)} 枚` + (nb > 1 ? `・${nb}個の塊` : '') + '。' + (custom.pendingNew ? ' 次にクリックした場所から、別の塊を積み始めます。' : ''),
-      ` Surface ${F} cells, about ${Math.round(F / 3)} panels` + (nb > 1 ? `, ${nb} shells` : '') + '.' + (custom.pendingNew ? ' Your next click starts a separate shell.' : ''));
+    const nFl = Math.max(1, ...custom.bodies.filter(b => b.cubes.size).map(b => bodySplit(b).levels.length + 1));
+    const flTxt = nFl > 1 ? T(` ${nFl}階建：ピンクの面に、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。`, ` ${nFl} storeys: at the pink level one panel serves as both the ceiling below and the floor above (never two stacked layers).`) : '';
+    createStatus.textContent = head + T(` 表面 ${F} マス・パネル約 ${Math.round(F / 3)} 枚` + (nb > 1 ? `・${nb}個の塊` : '') + '。', ` Surface ${F} cells, about ${Math.round(F / 3)} panels` + (nb > 1 ? `, ${nb} shells` : '') + '.') + flTxt
+      + T(custom.pendingNew ? ' 次にクリックした場所から、別の塊を積み始めます。' : '', custom.pendingNew ? ' Your next click starts a separate shell.' : '');
   }
   // ---- taking panels out after the layout: custom.tiled keeps every panel, custom.removed the keys of those taken out
   const pkey = p => p.join(',');
@@ -2065,44 +2171,56 @@
   };
   const optCache = new Map();   // cubes key -> structurally optimised layout
   let tileBusy = false;
+  const bodiesStamp = () => custom.floors + '#' + JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()));
   async function runTiling() {
     const bodies = custom.bodies.filter(b => b.cubes.size); if (!bodies.length) return;
     tileBtn.disabled = true; tileBusy = true; tileBtnText.textContent = T('割り付け中…', 'Laying out…'); refreshCreateStatus(T('パネルの並べ方を探しています…', 'Searching for a panel layout…'));
-    const stamp = JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()));
+    const stamp = bodiesStamp();
     try {
       for (let i = 0; i < bodies.length; i++) {
         // every shell gets the structurally best layout (walls standing upright, roofs resting on walls at both ends),
-        // not just the first layout that closes
+        // not just the first layout that closes; a body divided into storeys is laid out storey by storey
         const b = bodies[i]; if (b.base && b.optimized) continue;
-        const cached = checkCache.get(cubesKey(b)), okey = cubesKey(b) + '|opt';
-        const done = optCache.get(okey);
-        if (done) { b.base = done.parts; b.optimized = true; b.kinds = done.kinds; continue; }
-        if (cached && cached.status === 'ng' && !cached.relaxPending) { refreshCreateStatus(T((bodies.length > 1 ? `${i + 1}個目の塊を` : '') + '割り付けできませんでした：', 'Could not lay out ' + (bodies.length > 1 ? `shell ${i + 1}: ` : 'the panels: ')) + reason(cached.reason)); return; }
-        if (checkRunning) { tilePool.cancel(); checkRunning = false; checkSeq++; }
-        refreshCreateStatus(T(`パネルの並べ方を探しています…（${i + 1}/${bodies.length}個目の塊）`, `Searching for a panel layout… (shell ${i + 1} of ${bodies.length})`));
-        const cubes = [...b.cubes].map(s => s.split(',').map(Number));
-        const knownOverlap = cached && (cached.status === 'overlap' || cached.relaxPending);
-        let r = knownOverlap ? { ok: false, reason: 'infeasible' } : await tilePool.call({ type: 'tile', cubes, timeLimit: 40, optimize: true });
-        if (stamp !== JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()))) return;
-        let entry = exactEntry(r);
-        if (entry.relaxPending) {
-          refreshCreateStatus(T('隙間なくは組めないため、パネルの重なりが最も少なく、構造的に最も良い並べ方を探しています…', 'No exact layout exists; searching for the strongest layout with the fewest overlaps…'));
-          r = await tilePool.call({ type: 'tile', cubes, timeLimit: 60, relax: true, optimize: true });
-          if (stamp !== JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()))) return;
-          entry = relaxEntry(r);
+        const sp = bodySplit(b), multi = sp.units.length > 1, partsPer = [], kinds = {}; let allOpt = true;
+        for (let j = 0; j < sp.units.length; j++) {
+          const u = sp.units[j];
+          const whoJ = (bodies.length > 1 ? `${i + 1}個目の塊` + (multi ? 'の' : '') : '') + (multi ? `${u.s + 1}階${sp.units.filter(x => x.s === u.s).length > 1 ? '（' + (sp.units.filter(x => x.s === u.s).indexOf(u) + 1) + '）' : ''}` : '');
+          const whoE = [bodies.length > 1 ? `shell ${i + 1}` : '', multi ? `storey ${u.s + 1}` : ''].filter(Boolean).join(', ');
+          const fail = rk => { refreshCreateStatus(T((whoJ ? whoJ + 'を' : '') + '割り付けできませんでした：', 'Could not lay out ' + (whoE ? whoE + ': ' : 'the panels: ')) + reason(rk)); custom.active = custom.bodies.indexOf(b); renderBlocks(); };
+          const cached = checkCache.get(u.key), okey = u.key + '|opt';
+          const done = optCache.get(okey);
+          if (done) { partsPer.push(done.parts); Object.entries(done.kinds || {}).forEach(([k, n]) => { kinds[k] = (kinds[k] || 0) + n; }); continue; }
+          if (cached && cached.status === 'ng' && !cached.relaxPending) { fail(cached.reason); return; }
+          if (checkRunning) { tilePool.cancel(); checkRunning = false; checkSeq++; }
+          const nAll = bodies.length > 1 || multi;
+          refreshCreateStatus(T(`パネルの並べ方を探しています…` + (nAll ? `（${whoJ}）` : ''), `Searching for a panel layout…` + (nAll ? ` (${whoE})` : '')));
+          const cubes = u.cubes;
+          const knownOverlap = cached && (cached.status === 'overlap' || cached.relaxPending);
+          let r = knownOverlap ? { ok: false, reason: 'infeasible' } : await tilePool.call({ type: 'tile', cubes, timeLimit: 40, optimize: true });
+          if (stamp !== bodiesStamp()) return;
+          let entry = exactEntry(r);
+          if (entry.relaxPending) {
+            refreshCreateStatus(T('隙間なくは組めないため、パネルの重なりが最も少なく、構造的に最も良い並べ方を探しています…', 'No exact layout exists; searching for the strongest layout with the fewest overlaps…'));
+            r = await tilePool.call({ type: 'tile', cubes, timeLimit: 60, relax: true, optimize: true });
+            if (stamp !== bodiesStamp()) return;
+            entry = relaxEntry(r);
+          }
+          if (!r.ok && r.reason === 'timeout' && cached && cached.parts) r = { ok: true, parts: cached.parts };   // keep the layout found by the check
+          else checkCache.set(u.key, entry);
+          if (r.ok && r.optimized) optCache.set(okey, { parts: r.parts, kinds: r.kinds });
+          if (!(r.ok && r.optimized)) allOpt = false;
+          Object.entries(r.kinds || {}).forEach(([k, n]) => { kinds[k] = (kinds[k] || 0) + n; });
+          if (!r.ok) { fail(r.reason); return; }
+          partsPer.push(r.parts);
         }
-        if (!r.ok && r.reason === 'timeout' && cached && cached.parts) r = { ok: true, parts: cached.parts };   // keep the layout found by the check
-        else checkCache.set(cubesKey(b), entry);
-        if (r.ok && r.optimized) optCache.set(okey, { parts: r.parts, kinds: r.kinds });
-        b.optimized = !!(r.ok && r.optimized); b.kinds = r.kinds || null;
-        if (!r.ok) { refreshCreateStatus(T((bodies.length > 1 ? `${i + 1}個目の塊を` : '') + '割り付けできませんでした：', 'Could not lay out ' + (bodies.length > 1 ? `shell ${i + 1}: ` : 'the panels: ')) + reason(r.reason)); custom.active = custom.bodies.indexOf(b); renderBlocks(); return; }
-        b.base = r.parts;
+        b.base = joinBase(b, sp, partsPer); b.baseKey = custom.floors + '|' + cubesKey(b); b.optimized = allOpt; b.kinds = kinds;
       }
       const res = FH.resolveOffsets(bodies.map(b => ({ parts: b.base, off: b.off })), bodies.map(b => b.locked));
       if (!res.ok) { refreshCreateStatus(T('塊どうしが重なってしまい、ずらしても解消できませんでした。塊の位置を少し離してください。', 'The shells overlap and shifting them did not fix it. Move them a little further apart.')); return; }
       bodies.forEach((b, i) => { b.off = res.offs[i]; });
       const parts = [];
-      bodies.forEach((b, bi) => b.base.forEach(p => parts.push([...p.slice(0, 6), p[6] + b.off[0], p[7] + b.off[1], p[8] + b.off[2], bi, b.off[0], b.off[1], b.off[2]])));
+      // part offset = body offset + storey lift; [13] = 1 marks a panel that is the ceiling below and the floor above
+      bodies.forEach((b, bi) => b.base.forEach(p => { const q = [...p.slice(0, 6), p[6] + b.off[0], p[7] + b.off[1], p[8] + b.off[2], bi, (p[10] || 0) + b.off[0], (p[11] || 0) + b.off[1], (p[12] || 0) + b.off[2]]; if (p[13] === 1) q.push(1); parts.push(q); }));
       // overlaps between different shells are refused; overlapping corners inside one shell are shown instead
       const ov = FH.realOverlap(parts, metric) - bodies.reduce((s, b, bi) => s + FH.realOverlap(parts.filter(p => p[9] === bi), metric), 0);
       if (ov > 1) { refreshCreateStatus(T(`塊どうしのパネルが実寸で重なってしまいます（約${(ov / 1e6).toFixed(3)}リットル）。塊の位置を少し離してください。`, `Panels of different shells overlap at full size (about ${(ov / 1e6).toFixed(3)} litres). Move the shells a little further apart.`)); return; }
@@ -2129,6 +2247,7 @@
   function openEditor(src) {
     // src: {name, parts, bodies?, id}
     custom.id = src.id; custom.owner = src.owner || null; custom.name = src.name || ''; custom.history = []; custom.future = []; custom.pendingNew = false; custom.active = 0;
+    custom.floors = src.floors > 1 ? src.floors : (src.parts || []).some(p => p[13] === 1) ? 2 : 1;
     const removedParts = Array.isArray(src.removedParts) ? src.removedParts : [];
     if (src.parts && removedParts.length) src = Object.assign({}, src, { parts: src.parts.concat(removedParts) });   // the full layout; the taken-out panels are hidden again below
     if (src.bodies && src.bodies.length) {
@@ -2137,6 +2256,7 @@
     } else if (src.parts) {
       custom.bodies = FH.partsToBodies(src.parts).map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off, locked: true, base: b.parts }));
     } else custom.bodies = [];
+    custom.bodies.forEach(b => { if (b.base) b.baseKey = custom.floors + '|' + cubesKey(b); });
     custom.bodies.forEach(seedOverlapCache);
     custom.tiled = src.parts && custom.bodies.every(b => b.base) ? src.parts.slice() : null;
     custom.removed = custom.tiled ? removedParts.map(pkey) : []; custom.retake = []; custom.removeMode = false;
@@ -2211,6 +2331,7 @@
       bodies: custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true })),
     };
     if (custom.bodies.every(b => b.optimized)) data.layoutOpt = LAYOUT_V;
+    if (custom.floors > 1 && maxTiers() > 1) data.floors = Math.min(custom.floors, maxTiers());
     if (custom.removed.length) { const R = new Set(custom.removed); data.removedParts = custom.tiled.filter(p => R.has(pkey(p))); }   // taken-out panels, so “Edit form” can put them back
     { const sp = shownParts(), tb = anaTables.get(anaKeyOf(sp)); if (tb) data.analysis = { [panelKey()]: { sig: partsSig(sp), T: compactT(tb) } }; }
     const prev = custom.id ? Store.get(custom.owner, custom.id) : null;
@@ -2449,7 +2570,7 @@
     else if ((mod && k === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && k === 'y')) { e.preventDefault(); redo(); }
   });
   $('resetBlocksBtn').addEventListener('click', () => {
-    pushHistory(); custom.id = null; custom.owner = null; custom.name = ''; formNameInput.value = ''; custom.bodies = []; centerCreateGroup(); leftPanelTitle.textContent = T('自分でつくる', 'Build your own'); customChanged(); updateSaveBtn();
+    pushHistory(); custom.id = null; custom.owner = null; custom.name = ''; formNameInput.value = ''; custom.bodies = []; custom.floors = 1; centerCreateGroup(); leftPanelTitle.textContent = T('自分でつくる', 'Build your own'); customChanged(); updateSaveBtn();
   });
   tileBtn.addEventListener('click', () => runTiling().then(updateSaveBtn));
   saveFormBtn.addEventListener('click', saveCurrent);
@@ -2517,6 +2638,7 @@
       <li>ドラッグで視点を回します（地面の下に回り込んで、下から見上げることもできます）。Shiftを押しながらドラッグ（またはホイールを押しながらドラッグ）すると、CADソフトのように視点を平行に移動できます。スクロールで拡大・縮小します。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
+      <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目はピンクで光り、そこには下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。下の階は床・壁・天井のそろった箱として組み、上の階の壁はそのパネルの上に直接立てます。</li>
       <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「シミュレーション再生」で計算できます（「戻る」で1枚ずつ戻せます。保存すると外した状態も記録されます）。</li>
       <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれ、色はすべて木の色です。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「シミュレーション再生」で地震の揺れを試せます。</li></ul>`,
@@ -2524,7 +2646,8 @@
       <li><b style="color:#4f86e8">青</b>：同じパネルだけで、カットせず、重ならずに、閉じた殻として組める形です。</li>
       <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
       <li><b style="color:#d9a400">黄</b>：1つの殻として組めますが、どの並べ方でも、パネルの角（厚み分の立方体）が2枚で重なる所が残ります。重なりが最も少ない並べ方を探し、割り付けると重なる所だけを光らせて表示します。</li>
-      <li>灰色：確認中、または時間内に判定できなかった形です。</li></ul>
+      <li>灰色：確認中、または時間内に判定できなかった形です。</li>
+      <li><b style="color:#e0369f">ピンク</b>：「2階建」「3階建」を選んだときの、階と階の境目です。ここには、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます。割り付けたあとも、そのパネルをピンクで表示します。</li></ul>
       <p>判定は、考えられるパネルの並べ方をすべて調べています（数理最適化による全探索）。角のほぞはすべて同じ向きに出るため、たとえば平らな台の両端に、向きの違う塔を立てると、隙間なくは閉じられなくなります。</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(f.name)}</h3><p>${esc(f.desc)}</p>` : '<p>この形には説明がありません。</p>'; },
     model: () => `<h3>地震の計算の方法と根拠</h3>
@@ -2604,6 +2727,7 @@
       <li>Drag to orbit the view (you can also go below the ground and look up). Shift+drag (or drag with the middle button) moves the view, as in CAD software. Scroll to zoom.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
+      <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. The level between storeys glows pink: one panel there is both the ceiling below and the floor above (never two stacked layers). The lower storey is a complete box; the walls of the storey above stand directly on that panel.</li>
       <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Undo” puts them back one by one; saving keeps the panels taken out).</li>
       <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, all in a wood colour.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use “Play simulation” on the right to test the form in an earthquake.</li></ul>`,
@@ -2611,7 +2735,8 @@
       <li><b style="color:#4f86e8">Blue</b>: the shape can be closed with this single panel type – no cutting and no overlaps.</li>
       <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
       <li><b style="color:#d9a400">Yellow</b>: it closes as one shell, but in every layout some panel corners (a cube one thickness wide) end up shared by two panels. The layout with the fewest overlaps is used, and after “Lay out panels” only the overlapping spots glow.</li>
-      <li>Grey: still checking, or the check ran out of time.</li></ul>
+      <li>Grey: still checking, or the check ran out of time.</li>
+      <li><b style="color:#e0369f">Pink</b>: with “2 storeys” or “3 storeys”, the level between two storeys. One panel there serves as both the ceiling below and the floor above; after the layout those panels stay pink.</li></ul>
       <p>The check searches every possible layout of the panels (exhaustive search by mathematical optimisation). The finger joints at the corners all lean the same way, so, for example, towers at opposite ends of a flat base cannot both be closed exactly.</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(formName(f))}</h3><p>${esc(formDesc(f))}</p>` : '<p>No description for this form.</p>'; },
     model: () => `<h3>How the earthquake test works</h3>

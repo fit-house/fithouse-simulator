@@ -489,24 +489,92 @@
     return [...t.u, ...t.v, 6 * t.A[0], 6 * t.A[1], 6 * t.A[2], body || 0, 0, 0, 0];
   }
 
+  // ------------------------------------------------------------------ storeys
+  // A tall shell can be divided into storeys at every third lattice level above its lowest block.  Each storey is laid
+  // out as its own closed shell; where a storey stands on the one below, its floor panels are left out and its walls
+  // stand directly on the roof of the storey below, which is thus one panel that is the ceiling below and the floor
+  // above (never two layers stacked).  Storey s is lifted by s thicknesses (part offset), since the panels are rigid.
+  // part[13] = 1 marks such a shared ceiling / floor panel.
+  function storeyLevels(cubes, floors) {
+    const out = [];
+    if (!(floors > 1) || !cubes.length) return out;
+    const set = new Set(cubes.map(k3)), z0 = Math.min(...cubes.map(c => c[2])), z1 = Math.max(...cubes.map(c => c[2]));
+    for (let L = z0 + 3; L <= z1 && out.length < floors - 1; L += 3)
+      if (cubes.some(c => c[2] === L - 1 && set.has(k3([c[0], c[1], L])))) out.push(L);
+    return out;
+  }
+  function storeySplit(cubes, floors) {
+    const levels = storeyLevels(cubes, floors), set = new Set(cubes.map(k3));
+    const sOf = z => { let s = 0; while (s < levels.length && z >= levels[s]) s++; return s; };
+    const iface = [];
+    for (const L of levels) for (const c of cubes) if (c[2] === L - 1 && set.has(k3([c[0], c[1], L]))) iface.push([c[0], c[1], L]);
+    const units = [], seen = new Set();
+    const sorted = cubes.slice().sort((a, b) => a[2] - b[2] || a[1] - b[1] || a[0] - b[0]);
+    for (const c of sorted) {
+      if (seen.has(k3(c))) continue;
+      const s = sOf(c[2]), comp = [], st = [c]; seen.add(k3(c));
+      while (st.length) {
+        const q = st.pop(); comp.push(q);
+        for (let ax = 0; ax < 3; ax++) for (const d of [-1, 1]) {
+          const nb = q.slice(); nb[ax] += d; const k = k3(nb);
+          if (set.has(k) && !seen.has(k) && sOf(nb[2]) === s) { seen.add(k); st.push(nb); }
+        }
+      }
+      units.push({ s, cubes: comp });
+    }
+    units.sort((a, b) => a.s - b.s);
+    return { levels, iface, units };
+  }
+  const hSquares = p => tileGeom([p[6] / 6, p[7] / 6, p[8] / 6], p.slice(0, 3), p.slice(3, 6)).squares
+    .map(sq => { const [n, r] = sq.split(':'); return n === '2' ? r.split(',').map(Number) : null; });
+  // partsPer[i]: offset-0 layout of split.units[i]  ->  the body's panels (offset 0 for the body, storeys lifted)
+  function joinStoreys(cubes, split, partsPer) {
+    const set = new Set(cubes.map(k3)), keep = [], upperFloor = new Set();
+    split.units.forEach((u, i) => {
+      const L = u.s > 0 ? split.levels[u.s - 1] : null;
+      for (const p of partsPer[i]) {
+        const q = hSquares(p);
+        if (L != null && q.every(c => c && c[2] === L && set.has(k3([c[0], c[1], L - 1])))) continue;   // floor on the storey below: left out
+        if (L != null) q.forEach(c => { if (c && c[2] === L) upperFloor.add(k3(c)); });
+        keep.push([p, u.s, q]);
+      }
+    });
+    return keep.map(([p, s, q]) => {
+      const L = split.levels[s];
+      const shared = L != null && q.some(c => c && c[2] === L && set.has(k3(c)) && !upperFloor.has(k3(c)));
+      const r = [...p.slice(0, 8), p[8] + s, p[9] || 0, 0, 0, s];
+      if (shared) r.push(1);
+      return r;
+    });
+  }
+
   // panels of one closed body -> its 600-grid blocks (inverse of tiling), offset = cell shift
+  // (storeys: each panel keeps its own lift above the body offset, the smallest offset of the body's panels)
   function partsToBodies(parts) {
     const groups = new Map();
     parts.forEach(p => { const b = p[9] || 0; if (!groups.has(b)) groups.set(b, []); groups.get(b).push(p); });
     const out = [];
     for (const [b, ps] of [...groups.entries()].sort((x, y) => x[0] - y[0])) {
-      const off = partOff(ps[0]);
+      const offs = ps.map(partOff), off = [0, 1, 2].map(k => Math.min(...offs.map(o => o[k])));
       const zsq = new Map();   // "x,y" -> [z...] of horizontal squares
-      const base = [];
-      for (const p of ps) {
-        const A = [0, 1, 2].map(k => (p[6 + k] - off[k]) / 6);
+      const base = [], hs = [];
+      ps.forEach((p, i) => {
+        const o = offs[i], A = [0, 1, 2].map(k => (p[6 + k] - o[k]) / 6);
         const t = tileGeom(A, p.slice(0, 3), p.slice(3, 6));
         for (const sq of t.squares) {
           const [n, rest] = sq.split(':'); if (n !== '2') continue;
-          const [x, y, z] = rest.split(',').map(Number);
-          const k = x + ',' + y; if (!zsq.has(k)) zsq.set(k, []); zsq.get(k).push(z);
+          hs.push([rest, p[13] === 1]);
         }
-        base.push([...p.slice(0, 6), p[6] - off[0], p[7] - off[1], p[8] - off[2], 0, 0, 0, 0]);
+        const r = [...p.slice(0, 6), p[6] - off[0], p[7] - off[1], p[8] - off[2], 0, o[0] - off[0], o[1] - off[1], o[2] - off[2]];
+        if (p[13] === 1) r.push(1);
+        base.push(r);
+      });
+      const cnt = new Map(); hs.forEach(([r]) => cnt.set(r, (cnt.get(r) || 0) + 1));
+      for (const [rest, shared] of hs) {
+        const [x, y, z] = rest.split(',').map(Number), k = x + ',' + y;
+        if (!zsq.has(k)) zsq.set(k, []);
+        zsq.get(k).push(z);
+        if (shared && cnt.get(rest) === 1) zsq.get(k).push(z);     // ceiling below and floor above in one panel
       }
       const cubes = [];
       for (const [k, zs] of zsq) {
@@ -562,7 +630,7 @@
   }
 
   const API = { PROFILE, PART, partCells, Metric, partOff, realX, realOverlap, needsRefined, partsToBodies, resolveOffsets, tileGeom, assemblyOrder, contactModel, capacityLP, solveCapacity,
-    tilingProblem, tilingLP, solveTiling, surfaceOf, cross, tileKind, KIND_COST, layoutKinds };
+    tilingProblem, tilingLP, solveTiling, surfaceOf, cross, tileKind, KIND_COST, layoutKinds, storeyLevels, storeySplit, joinStoreys };
   root.FH = API;
   if (typeof module === 'object' && module.exports) module.exports = API;
 

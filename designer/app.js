@@ -2451,11 +2451,16 @@
   canvas.addEventListener('contextmenu', e => e.preventDefault());   // the right button orbits; a right click is handled on pointerup
   // Wheel: turning a wheel always zooms about the cursor (a smooth-scrolling mouse looks like a trackpad, so the kind is not guessed).
   // Trackpad: pinch (sent as Ctrl+wheel) zooms, a mostly sideways two-finger swipe orbits, Shift + two-finger swipe pans.
-  let wheelMode = null, wheelUntil = 0;
+  let wheelMode = null, wheelUntil = 0, gestureScale = null;
+  if (!navigator.maxTouchPoints) {   // Safari on a Mac sends a trackpad pinch as gesture events, not Ctrl+wheel; without this the whole page zooms
+    canvas.addEventListener('gesturestart', e => { e.preventDefault(); gestureScale = 1; }, { passive: false });
+    canvas.addEventListener('gesturechange', e => { e.preventDefault(); if (gestureScale == null) gestureScale = 1; if (e.scale > 0) { zoomAt(gestureScale / e.scale, e.clientX, e.clientY); gestureScale = e.scale; } }, { passive: false });
+    canvas.addEventListener('gestureend', e => { e.preventDefault(); gestureScale = null; }, { passive: false });
+  }
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     let dx = e.deltaX, dy = e.deltaY; if (e.deltaMode === 1) { dx *= 32; dy *= 32; } else if (e.deltaMode === 2) { dx *= 400; dy *= 400; }
-    if (e.ctrlKey) { zoomAt(Math.exp(Math.max(-60, Math.min(60, dy)) * 0.01), e.clientX, e.clientY); return; }   // trackpad pinch
+    if (e.ctrlKey) { if (gestureScale == null) zoomAt(Math.exp(Math.max(-60, Math.min(60, dy)) * 0.01), e.clientX, e.clientY); return; }   // trackpad pinch (Chrome, Firefox, Edge)
     const now = performance.now();
     if (now > wheelUntil || !wheelMode) wheelMode = e.shiftKey ? 'pan' : Math.abs(dx) > Math.abs(dy) ? 'orbit' : 'zoom';   // one gesture keeps its kind
     wheelUntil = now + 200;

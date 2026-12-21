@@ -2260,7 +2260,7 @@
     galleryList.style.display = 'none'; createPanelBody.classList.add('visible'); stageWrap.classList.add('create-active');
     importFormBtn.hidden = true;
     leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.hidden = true;
-    stageHint.textContent = T('クリックで積む · 右クリック／Alt＋クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click / Alt+click to remove · drag to orbit · Shift+drag to pan');
+    stageHint.textContent = T('クリックで積む · 右クリック／Alt＋クリックで取る · 右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Click to add · right-click / Alt+click to remove · Right-drag to orbit · Shift+right-drag to pan · wheel to zoom');
     if (!fromEditor && !custom.bodies.length && !custom.history.length) custom.name = '';   // start from an empty ground
     formNameInput.value = custom.name || ''; updateHistoryBtns();
     let ext = [4.8, 3.0, 4.8];
@@ -2283,7 +2283,7 @@
     galleryList.style.display = 'flex'; createPanelBody.classList.remove('visible'); stageWrap.classList.remove('create-active');
     importFormBtn.hidden = false;
     leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery');
-    stageHint.textContent = T('ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大', 'Drag to orbit · Shift+drag to pan · scroll to zoom');
+    stageHint.textContent = T('右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom');
     if (blockGroup) { assemblyGroup.remove(blockGroup); blockGroup = null; }
     if (ghostMesh) ghostMesh.visible = false;
     assemblyGroup.position.set(0, 0, 0); groupShift = [0, 0];
@@ -2393,7 +2393,7 @@
 
   // ------------------------------------------------------------------ events
   let isDragging = false, lastPointer = { x: 0, y: 0 }, pointerDownPos = { x: 0, y: 0 };
-  let panning = false;
+  let panning = false, zooming = false, dragBtn = 0, dragMoved = false;   // CAD (Rhino) style: right-drag orbits, Shift+right-drag or middle-drag pans, Ctrl+right-drag zooms
   const touchPts = new Map(); let pinch = null, multiTouch = false;     // touch: 1 finger orbits, 2 fingers pinch-zoom and pan
   function panBy(dx, dy) {          // move the point the camera looks at, in the screen plane (like CAD software)
     const k = 2 * orbit.radius * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, canvas.clientHeight);
@@ -2401,13 +2401,18 @@
     orbit.tx = (orbit.tx || 0) - (R.x * dx - U.x * dy) * k; orbit.tz = (orbit.tz || 0) - (R.z * dx - U.z * dy) * k;
     orbit.targetY = Math.max(-5, Math.min(30, orbit.targetY - (R.y * dx - U.y * dy) * k));
   }
+  function zoomAt(f, cx, cy) {      // scale the distance by f, keeping the point under the cursor in place (like CAD software)
+    const r0 = orbit.radius, r1 = Math.max(radiusRange[0], Math.min(radiusRange[1], r0 * f)), s = r1 / r0;
+    if (cx != null) { const rect = canvas.getBoundingClientRect(); panBy(-(cx - rect.left - rect.width / 2) * (1 - s), -(cy - rect.top - rect.height / 2) * (1 - s)); }
+    orbit.radius = r1;
+  }
   const pinchState = () => { const [a, b] = [...touchPts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch') {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2) { pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
     }
-    if (e.button === 2) return; panning = e.shiftKey || e.button === 1; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } });
+    dragBtn = e.button; dragMoved = false; zooming = e.button === 2 && (e.ctrlKey || e.metaKey) && !e.shiftKey; panning = !zooming && (e.shiftKey || e.button === 1); if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } });
   canvas.addEventListener('pointermove', e => {
     lastHoverEv = e;
     if (touchPts.has(e.pointerId)) {
@@ -2421,7 +2426,9 @@
     }
     if (!isDragging) { if (e.pointerType !== 'touch') updateGhost(e); return; }
     const dx = e.clientX - lastPointer.x, dy = e.clientY - lastPointer.y; lastPointer = { x: e.clientX, y: e.clientY };
-    if (panning || e.shiftKey) panBy(dx, dy);
+    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) >= 6) dragMoved = true;
+    if (zooming) zoomAt(Math.exp(dy * 0.005), pointerDownPos.x, pointerDownPos.y);
+    else if (panning || e.shiftKey) panBy(dx, dy);
     else { orbit.theta -= dx * 0.008; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi - dy * 0.008)); }   // past the horizon: from below the ground, looking up
     if (ghostMesh) ghostMesh.visible = false;
   });
@@ -2429,21 +2436,42 @@
     if (touchPts.delete(e.pointerId) && multiTouch) { if (touchPts.size < 2) pinch = null; if (!touchPts.size) multiTouch = false; isDragging = false; panning = false; return; }
     isDragging = false; const wasPan = panning; panning = false;
     const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
-    if (state.mode === 'create' && moved < 6 && e.button === 0 && !wasPan) {
+    zooming = false;
+    if (state.mode === 'create' && moved < 6 && !dragMoved && e.button === 0 && !wasPan) {
       const wasMoving = !!(A && A.posed) || !!Q.job;                 // the panels on screen are displaced: this click only stops the playback
       stopShake();
       if (!(wasMoving && custom.tiled && custom.removeMode)) placeAt(e, e.altKey || touchRemove);
       updateGhost(e);
+    } else if (state.mode === 'create' && moved < 6 && !dragMoved && e.button === 2 && dragBtn === 2) {   // a right click without dragging still removes
+      stopShake(); placeAt(e, true); updateGhost(e);
     }
   });
-  canvas.addEventListener('pointercancel', e => { touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; if (ghostMesh) ghostMesh.visible = false; });
+  canvas.addEventListener('pointercancel', e => { touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; zooming = false; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
-  canvas.addEventListener('contextmenu', e => { if (state.mode === 'create') { e.preventDefault(); stopShake(); placeAt(e, true); updateGhost(e); } });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());   // the right button orbits; a right click is handled on pointerup
+  // Wheel: a mouse wheel zooms about the cursor. A trackpad works as in Rhino: two-finger swipe orbits,
+  // Shift + two-finger swipe pans, pinch (sent as Ctrl+wheel) zooms about the cursor.
+  let padUntil = 0;
+  function isTrackpad(e) {
+    if (e.deltaMode !== 0) return false;
+    const now = performance.now();
+    let pad = e.deltaX !== 0 && !e.shiftKey;
+    if (!pad && e.wheelDeltaY) pad = e.wheelDeltaY % 120 !== 0 && Math.abs(e.wheelDeltaY + 3 * e.deltaY) < 2;   // Chrome/Safari: a trackpad reports wheelDelta = -3 × delta, a mouse notch 120
+    else if (!pad) pad = e.wheelDeltaY === undefined;   // Firefox: a mouse wheel scrolls by lines (deltaMode 1), a trackpad by pixels
+    if (pad) padUntil = now + 250; else if (now < padUntil) pad = true;   // a gesture keeps its kind while it runs
+    return pad;
+  }
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
-    let dy = e.deltaY; if (e.deltaMode === 1) dy *= 32; else if (e.deltaMode === 2) dy *= 400;
-    dy = Math.max(-400, Math.min(400, dy));
-    orbit.radius = Math.max(radiusRange[0], Math.min(radiusRange[1], orbit.radius * Math.exp(dy * 0.001)));
+    let dx = e.deltaX, dy = e.deltaY; if (e.deltaMode === 1) { dx *= 32; dy *= 32; } else if (e.deltaMode === 2) { dx *= 400; dy *= 400; }
+    if (e.ctrlKey) { zoomAt(Math.exp(Math.max(-60, Math.min(60, dy)) * 0.01), e.clientX, e.clientY); return; }   // trackpad pinch
+    if (isTrackpad(e)) {
+      if (e.shiftKey) panBy(-dx, -dy);
+      else { orbit.theta += dx * 0.004; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi + dy * 0.004)); }
+      if (ghostMesh) ghostMesh.visible = false; return;
+    }
+    if (!dy && e.shiftKey) dy = dx;   // Shift+wheel arrives as horizontal on some systems
+    zoomAt(Math.exp(Math.max(-400, Math.min(400, dy)) * 0.001), e.clientX, e.clientY);
   }, { passive: false });
   new ResizeObserver(() => resizeViewport()).observe(stageWrap);
 
@@ -2617,7 +2645,7 @@
       <li>保存すると外した状態も記録され、「形を編集」で開き直すと外したパネルも元どおり扱えます。</li></ul>`,
     create: () => `<h3>つくるの使い方</h3><ul>
       <li>地面かブロックの面をクリックすると、選んだブロックを積めます。右クリック（または Alt を押しながらクリック）で取り除きます。Alt を押している間は消える範囲が赤く表示されます。</li>
-      <li>ドラッグで視点を回します（地面の下に回り込んで、下から見上げることもできます）。Shiftを押しながらドラッグ（またはホイールを押しながらドラッグ）すると、CADソフトのように視点を平行に移動できます。スクロールで拡大・縮小します。</li>
+      <li>視点の操作はCADソフト（Rhino）と同じです。<b>マウス：</b>右ボタンでドラッグすると視点が回ります（地面の下に回り込んで見上げることもできます）。Shift＋右ドラッグ、またはホイールを押しながらドラッグで平行に移動、ホイールを回すとカーソルの位置を中心に拡大・縮小、Ctrl＋右ドラッグでも拡大・縮小します。<b>トラックパッド：</b>2本指でなぞると回転、Shift＋2本指で移動、ピンチでカーソルの位置を中心に拡大・縮小します。左ドラッグでも回せます。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
       <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。</li>
@@ -2706,7 +2734,7 @@
       <li>Saving keeps the panels taken out; “Edit form” brings them back as they were.</li></ul>`,
     create: () => `<h3>How to use Build</h3><ul>
       <li>Click the ground or the face of a block to add the selected block. Right-click (or Alt+click) a block to remove it; holding Alt highlights the cells to be removed in red.</li>
-      <li>Drag to orbit the view (you can also go below the ground and look up). Shift+drag (or drag with the middle button) moves the view, as in CAD software. Scroll to zoom.</li>
+      <li>The view works as in CAD software (Rhino). <b>Mouse:</b> right-drag orbits (you can also go below the ground and look up); Shift+right-drag or middle-drag pans; the wheel zooms about the cursor, and so does Ctrl+right-drag. <b>Trackpad:</b> two-finger swipe orbits, Shift+two-finger swipe pans, pinch zooms about the cursor. Left-drag also orbits.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
       <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey).</li>
@@ -2814,9 +2842,9 @@
     snapBtn.textContent = snapLabel(); addBodyBtn.textContent = addBodyLabel();
     updateBrushLabels(); updateSaveBtn(); updateTileBtn(); updateRemoveUI(); closeHelp();
     { const pp = metric.panel; panelBtnText.textContent = T('パネル ', 'Panel ') + `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}`; }
-    if (state.mode === 'gallery') { leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery'); stageHint.textContent = T('ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大', 'Drag to orbit · Shift+drag to pan · scroll to zoom'); buildGallery(); if (current && current.sel) { const f = Store.get(current.sel.owner, current.sel.id); if (f) current.title = formTitle(f); } }
+    if (state.mode === 'gallery') { leftPanelTitle.textContent = T('形のギャラリー', 'Form gallery'); stageHint.textContent = T('右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom'); buildGallery(); if (current && current.sel) { const f = Store.get(current.sel.owner, current.sel.id); if (f) current.title = formTitle(f); } }
     else { if (current && !custom.name && /^(オリジナル形状|Custom form)$/.test(current.title || '')) current.title = T('オリジナル形状', 'Custom form');
-      leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.hidden = true; stageHint.textContent = T('クリックで積む · 右クリックで取る · ドラッグで回転 · Shift＋ドラッグで移動', 'Click to add · right-click to remove · drag to orbit · Shift+drag to pan'); refreshCreateStatus(); }
+      leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own'); leftPanelBadge.hidden = true; stageHint.textContent = T('クリックで積む · 右クリックで取る · 右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Click to add · right-click to remove · Right-drag to orbit · Shift+right-drag to pan · wheel to zoom'); refreshCreateStatus(); }
     if (!panelPop.hidden) showPanelInfo();
     drawChart(); quakeStatusText(); updateUI();
   }

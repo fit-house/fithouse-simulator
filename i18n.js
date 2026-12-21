@@ -64,6 +64,7 @@
     'この形の説明': 'About this form',
     'ドラッグで回転 · スクロールで拡大': 'Drag to orbit · scroll to zoom',
     'ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大': 'Drag to orbit · Shift+drag to pan · scroll to zoom',
+    '右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大': 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom',
     '組み立て順を再生': 'Play the assembly sequence',
     '組み立て順': 'Assembly',
     '組み立て順スライダー': 'Assembly step',

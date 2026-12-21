@@ -2449,28 +2449,18 @@
   canvas.addEventListener('pointercancel', e => { touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; zooming = false; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('contextmenu', e => e.preventDefault());   // the right button orbits; a right click is handled on pointerup
-  // Wheel: a mouse wheel zooms about the cursor. A trackpad works as in Rhino: two-finger swipe orbits,
-  // Shift + two-finger swipe pans, pinch (sent as Ctrl+wheel) zooms about the cursor.
-  let padUntil = 0;
-  function isTrackpad(e) {
-    if (e.deltaMode !== 0) return false;
-    const now = performance.now();
-    let pad = e.deltaX !== 0 && !e.shiftKey;
-    if (!pad && e.wheelDeltaY) pad = e.wheelDeltaY % 120 !== 0 && Math.abs(e.wheelDeltaY + 3 * e.deltaY) < 2;   // Chrome/Safari: a trackpad reports wheelDelta = -3 × delta, a mouse notch 120
-    else if (!pad) pad = e.wheelDeltaY === undefined;   // Firefox: a mouse wheel scrolls by lines (deltaMode 1), a trackpad by pixels
-    if (pad) padUntil = now + 250; else if (now < padUntil) pad = true;   // a gesture keeps its kind while it runs
-    return pad;
-  }
+  // Wheel: turning a wheel always zooms about the cursor (a smooth-scrolling mouse looks like a trackpad, so the kind is not guessed).
+  // Trackpad: pinch (sent as Ctrl+wheel) zooms, a mostly sideways two-finger swipe orbits, Shift + two-finger swipe pans.
+  let wheelMode = null, wheelUntil = 0;
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     let dx = e.deltaX, dy = e.deltaY; if (e.deltaMode === 1) { dx *= 32; dy *= 32; } else if (e.deltaMode === 2) { dx *= 400; dy *= 400; }
     if (e.ctrlKey) { zoomAt(Math.exp(Math.max(-60, Math.min(60, dy)) * 0.01), e.clientX, e.clientY); return; }   // trackpad pinch
-    if (isTrackpad(e)) {
-      if (e.shiftKey) panBy(-dx, -dy);
-      else { orbit.theta += dx * 0.004; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi + dy * 0.004)); }
-      if (ghostMesh) ghostMesh.visible = false; return;
-    }
-    if (!dy && e.shiftKey) dy = dx;   // Shift+wheel arrives as horizontal on some systems
+    const now = performance.now();
+    if (now > wheelUntil || !wheelMode) wheelMode = e.shiftKey ? 'pan' : Math.abs(dx) > Math.abs(dy) ? 'orbit' : 'zoom';   // one gesture keeps its kind
+    wheelUntil = now + 200;
+    if (wheelMode === 'pan') { panBy(-dx, -dy); if (ghostMesh) ghostMesh.visible = false; return; }
+    if (wheelMode === 'orbit') { orbit.theta += dx * 0.004; if (ghostMesh) ghostMesh.visible = false; return; }
     zoomAt(Math.exp(Math.max(-400, Math.min(400, dy)) * 0.001), e.clientX, e.clientY);
   }, { passive: false });
   new ResizeObserver(() => resizeViewport()).observe(stageWrap);
@@ -2645,7 +2635,7 @@
       <li>保存すると外した状態も記録され、「形を編集」で開き直すと外したパネルも元どおり扱えます。</li></ul>`,
     create: () => `<h3>つくるの使い方</h3><ul>
       <li>地面かブロックの面をクリックすると、選んだブロックを積めます。右クリック（または Alt を押しながらクリック）で取り除きます。Alt を押している間は消える範囲が赤く表示されます。</li>
-      <li>視点の操作はCADソフト（Rhino）と同じです。<b>マウス：</b>右ボタンでドラッグすると視点が回ります（地面の下に回り込んで見上げることもできます）。Shift＋右ドラッグで平行に移動します。ホイールを回す、またはホイールを押しながらドラッグすると拡大・縮小します（Ctrl＋右ドラッグでも同じです）。<b>トラックパッド：</b>2本指でなぞると回転、Shift＋2本指で移動、ピンチでカーソルの位置を中心に拡大・縮小します。左ドラッグでも回せます。</li>
+      <li>視点の操作はCADソフト（Rhino）と同じです。<b>マウス：</b>右ボタンでドラッグすると視点が回ります（地面の下に回り込んで見上げることもできます）。Shift＋右ドラッグで平行に移動します。ホイールを回す、またはホイールを押しながらドラッグすると拡大・縮小します（Ctrl＋右ドラッグでも同じです）。<b>トラックパッド：</b>2本指で上下になぞるかピンチで拡大・縮小、2本指で左右になぞると回転、Shift＋2本指で移動します。クリックしたままなぞると自由に回せます。左ドラッグでも回せます。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
       <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。</li>
@@ -2734,7 +2724,7 @@
       <li>Saving keeps the panels taken out; “Edit form” brings them back as they were.</li></ul>`,
     create: () => `<h3>How to use Build</h3><ul>
       <li>Click the ground or the face of a block to add the selected block. Right-click (or Alt+click) a block to remove it; holding Alt highlights the cells to be removed in red.</li>
-      <li>The view works as in CAD software (Rhino). <b>Mouse:</b> right-drag orbits (you can also go below the ground and look up); Shift+right-drag pans; turning the wheel or dragging with it pressed zooms, and so does Ctrl+right-drag. <b>Trackpad:</b> two-finger swipe orbits, Shift+two-finger swipe pans, pinch zooms about the cursor. Left-drag also orbits.</li>
+      <li>The view works as in CAD software (Rhino). <b>Mouse:</b> right-drag orbits (you can also go below the ground and look up); Shift+right-drag pans; turning the wheel or dragging with it pressed zooms, and so does Ctrl+right-drag. <b>Trackpad:</b> pinch or a two-finger up/down swipe zooms, a sideways two-finger swipe orbits, Shift+two-finger swipe pans; click and drag to orbit freely. Left-drag also orbits.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
       <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey).</li>

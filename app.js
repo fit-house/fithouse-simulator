@@ -2393,7 +2393,7 @@
 
   // ------------------------------------------------------------------ events
   let isDragging = false, lastPointer = { x: 0, y: 0 }, pointerDownPos = { x: 0, y: 0 };
-  let panning = false, zooming = false, dragBtn = 0, dragMoved = false;   // CAD (Rhino) style: right-drag orbits, Shift+right-drag or middle-drag pans, Ctrl+right-drag zooms
+  let panning = false, zooming = false, dragBtn = 0, dragMoved = false;   // CAD (Rhino) style: right-drag orbits, Shift+right/middle-drag pans, middle-drag or Ctrl+right-drag zooms
   const touchPts = new Map(); let pinch = null, multiTouch = false;     // touch: 1 finger orbits, 2 fingers pinch-zoom and pan
   function panBy(dx, dy) {          // move the point the camera looks at, in the screen plane (like CAD software)
     const k = 2 * orbit.radius * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, canvas.clientHeight);
@@ -2412,7 +2412,7 @@
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2) { pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
     }
-    dragBtn = e.button; dragMoved = false; zooming = e.button === 2 && (e.ctrlKey || e.metaKey) && !e.shiftKey; panning = !zooming && (e.shiftKey || e.button === 1); if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } });
+    dragBtn = e.button; dragMoved = false; zooming = !e.shiftKey && (e.button === 1 || (e.button === 2 && (e.ctrlKey || e.metaKey))); panning = !zooming && e.shiftKey; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } });
   canvas.addEventListener('pointermove', e => {
     lastHoverEv = e;
     if (touchPts.has(e.pointerId)) {
@@ -2645,7 +2645,7 @@
       <li>保存すると外した状態も記録され、「形を編集」で開き直すと外したパネルも元どおり扱えます。</li></ul>`,
     create: () => `<h3>つくるの使い方</h3><ul>
       <li>地面かブロックの面をクリックすると、選んだブロックを積めます。右クリック（または Alt を押しながらクリック）で取り除きます。Alt を押している間は消える範囲が赤く表示されます。</li>
-      <li>視点の操作はCADソフト（Rhino）と同じです。<b>マウス：</b>右ボタンでドラッグすると視点が回ります（地面の下に回り込んで見上げることもできます）。Shift＋右ドラッグ、またはホイールを押しながらドラッグで平行に移動、ホイールを回すとカーソルの位置を中心に拡大・縮小、Ctrl＋右ドラッグでも拡大・縮小します。<b>トラックパッド：</b>2本指でなぞると回転、Shift＋2本指で移動、ピンチでカーソルの位置を中心に拡大・縮小します。左ドラッグでも回せます。</li>
+      <li>視点の操作はCADソフト（Rhino）と同じです。<b>マウス：</b>右ボタンでドラッグすると視点が回ります（地面の下に回り込んで見上げることもできます）。Shift＋右ドラッグで平行に移動します。ホイールを回す、またはホイールを押しながらドラッグすると拡大・縮小します（Ctrl＋右ドラッグでも同じです）。<b>トラックパッド：</b>2本指でなぞると回転、Shift＋2本指で移動、ピンチでカーソルの位置を中心に拡大・縮小します。左ドラッグでも回せます。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
       <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。</li>
@@ -2734,7 +2734,7 @@
       <li>Saving keeps the panels taken out; “Edit form” brings them back as they were.</li></ul>`,
     create: () => `<h3>How to use Build</h3><ul>
       <li>Click the ground or the face of a block to add the selected block. Right-click (or Alt+click) a block to remove it; holding Alt highlights the cells to be removed in red.</li>
-      <li>The view works as in CAD software (Rhino). <b>Mouse:</b> right-drag orbits (you can also go below the ground and look up); Shift+right-drag or middle-drag pans; the wheel zooms about the cursor, and so does Ctrl+right-drag. <b>Trackpad:</b> two-finger swipe orbits, Shift+two-finger swipe pans, pinch zooms about the cursor. Left-drag also orbits.</li>
+      <li>The view works as in CAD software (Rhino). <b>Mouse:</b> right-drag orbits (you can also go below the ground and look up); Shift+right-drag pans; turning the wheel or dragging with it pressed zooms, and so does Ctrl+right-drag. <b>Trackpad:</b> two-finger swipe orbits, Shift+two-finger swipe pans, pinch zooms about the cursor. Left-drag also orbits.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
       <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey).</li>

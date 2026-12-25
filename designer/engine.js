@@ -47,13 +47,210 @@
   // body offset (in thicknesses): rigid shift of o*t; panels themselves are never altered
   const partOff = p => p.length >= 13 ? [p[10], p[11], p[12]] : [0, 1, 2].map(k => ((p[6 + k] % 6) + 6) % 6);
   const realX = (M, c, o) => M.X(c - o) + o * M.t;
-  const needsRefined = (parts, M) => Math.abs((M.a - M.t) / 5 - M.t) > 1e-9 && parts.some(p => partOff(p).some(x => x));
+  const needsRefined = (parts, M) => !!cutPlan(parts) || Math.abs((M.a - M.t) / 5 - M.t) > 1e-9 && parts.some(p => partOff(p).some(x => x));
+  // ------------------------------------------------------------------ mutual cuts
+  // Where two panels claim the same cells (an overlapping corner, or an upper wall meeting the storey level), BOTH are
+  // trimmed so that they share the place: every overlap block is halved between its panels, never taken from one only.
+  // Panels are cut in half-cell steps: what is left of a cell is an 8-bit mask over its octants (bit hu + 2 hv + 4 hw,
+  // in the panel's own axes u, v, w = u x v), so two panels are the same type exactly when their masks agree.
+  const PIDX = new Map(PART.map(([i, j], q) => [i * 32 + j, q]));
+  const partAxes = p => { const u = p.slice(0, 3), v = p.slice(3, 6); return [u, v, cross(u, v)]; };
+  // world octant (hx, hy, hz) of a cell -> bit in the panel's own axes
+  function octBit(ax, h) {
+    let b = 0;
+    for (let a = 0; a < 3; a++) for (let k = 0; k < 3; k++) if (ax[a][k]) b |= (ax[a][k] > 0 ? h[k] : 1 - h[k]) << a;
+    return b;
+  }
+  const OCT = [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1, (i >> 1) & 1, (i >> 2) & 1]);
+  // blocks of cells claimed by the same two (or more) panels of one shell: {ps, cells, lo, n}
+  function overlapBlocks(parts) {
+    const own = new Map();
+    parts.forEach((p, pi) => {
+      const o = p.length >= 13 && (p[10] || p[11] || p[12]) ? p[10] + ',' + p[11] + ',' + p[12] : '', tag = (p[9] || 0) + '|' + o + '|';
+      partCells(p).forEach((c, q) => { const k = tag + ck(c[0], c[1], c[2]), e = own.get(k); if (e === undefined) own.set(k, [pi, q]); else { e.push(pi, q); e.c = c; e.tag = tag; } });
+    });
+    const by = new Map();
+    for (const e of own.values()) {
+      if (e.length < 4) continue;
+      const ps = [], qs = []; for (let i = 0; i < e.length; i += 2) { ps.push(e[i]); qs.push(e[i + 1]); }
+      const g = e.tag + ps.join('-'); if (!by.has(g)) by.set(g, new Map()); by.get(g).set(e.c.join(','), { c: e.c, ps, qs });
+    }
+    const out = [];
+    for (const g of by.values()) while (g.size) {
+      // grow a box from the lowest cell left
+      const s = [...g.values()].sort((a, b) => a.c[2] - b.c[2] || a.c[1] - b.c[1] || a.c[0] - b.c[0])[0], lo = s.c, n = [1, 1, 1];
+      const has = (d, at) => { const r = [0, 1, 2].map(k => k === d ? [at] : [...Array(n[k]).keys()]); for (const x of r[0]) for (const y of r[1]) for (const z of r[2]) if (!g.has([lo[0] + x, lo[1] + y, lo[2] + z].join(','))) return false; return true; };
+      for (let d = 0; d < 3; d++) while (has(d, n[d])) n[d]++;
+      const cells = [];
+      for (let x = 0; x < n[0]; x++) for (let y = 0; y < n[1]; y++) for (let z = 0; z < n[2]; z++) { const k = [lo[0] + x, lo[1] + y, lo[2] + z].join(','); cells.push(g.get(k)); g.delete(k); }
+      out.push({ ps: s.ps, cells, lo, n });
+    }
+    return out;
+  }
+  // the ways to share one block: halved along an axis d, the panel ps[lowBy] keeping the low half.
+  // Every option must leave each piece attached to the rest of its panel by a full-size face.
+  function blockOptions(parts, b, claimed) {
+    const out = [], axes = b.ps.map(pi => partAxes(parts[pi]));
+    const take = (d, i, cell, pos, tot, low) => {      // mask of the octants panel i keeps in this cell
+      let m = 0;
+      for (const h of OCT) if ((2 * pos + h[d] < tot) === low) m |= 1 << octBit(axes[i], h);
+      return m;
+    };
+    if (b.ps.length === 2) for (let d = 0; d < 3; d++) for (const lowBy of [0, 1]) {
+      const masks = b.ps.map((pi, i) => b.cells.map(e => [e.qs[i], take(d, i, e, e.c[d] - b.lo[d], b.n[d], i === lowBy)]));
+      out.push({ d, lowBy, masks, flat: d === 2 });
+    }
+    else {      // three or more panels on one corner cube (rare): equal slices are not possible in half cells; halve, then halve again
+      for (let d = 0; d < 3; d++) for (let e = 0; e < 3; e++) if (e !== d) for (let f = 0; f < b.ps.length; f++) for (const s of [0, 1]) {
+        const rest = b.ps.map((_, i) => i).filter(i => i !== f), g = [0, 1, 2].find(k => k !== d && k !== e);
+        const who = h => h[d] === s ? f : rest.length === 2 ? rest[h[e]] : rest[Math.min(rest.length - 1, h[e] * 2 + h[g])];
+        out.push({ d, lowBy: f, flat: d === 2 || e === 2 || rest.length > 2, masks: b.ps.map((pi, i) => b.cells.map(c => [c.qs[i], OCT.reduce((m, h) => who(h) === i ? m | 1 << octBit(axes[i], h) : m, 0)])) });
+      }
+    }
+    const mid = b.ps.map(pi => { const p = parts[pi]; return p[8] + 3 * p[2] + 9 * p[5]; });       // the higher panel rests on the lower one, never the other way round
+    const good = o => !(b.ps.length === 2 && o.d === 2 && (mid[o.lowBy] - mid[1 - o.lowBy]) > 1) && o.masks.every((mk, i) => attached(mk, claimed.get(b.ps[i])));
+    // the overlap is always divided by an upright plane (side by side or face to face);
+    // a level cut (one above the other) is left only for a block that cannot be divided any other way
+    const ok = out.filter(good), up = ok.filter(o => !o.flat);
+    return up.length ? up : ok.length ? ok : out;
+  }
+  // is what panel keeps in a block joined to its own (unclaimed) cells across a face? mk = [[q, mask]...]
+  function attached(mk, cl) {
+    const M = new Map(mk), seen = new Set(), st = [];
+    const nb = (q, bit, a) => {          // the octant next to (q, bit) along local axis a: [q2, bit2]
+      const h = (bit >> a) & 1, f = bit ^ (1 << a);
+      return [[q, f], a === 2 ? null : (() => { const [i, j] = PART[q], s = h ? 1 : -1, r = PIDX.get((i + (a === 0 ? s : 0)) * 32 + j + (a === 1 ? s : 0)); return r === undefined ? null : [r, f]; })()];
+    };
+    let total = 0;
+    for (const [q, m] of mk) for (let b = 0; b < 8; b++) if (m >> b & 1) {
+      total++;
+      for (let a = 0; a < 2; a++) { const r = nb(q, b, a)[1]; if (r && !M.has(r[0]) && !cl.has(r[0])) { const k = q * 8 + b; if (!seen.has(k)) { seen.add(k); st.push([q, b]); } } }
+    }
+    while (st.length) {
+      const [q, b] = st.pop();
+      for (let a = 0; a < 3; a++) for (const r of nb(q, b, a)) if (r && M.has(r[0]) && (M.get(r[0]) >> r[1] & 1)) { const k = r[0] * 8 + r[1]; if (!seen.has(k)) { seen.add(k); st.push(r); } }
+    }
+    return seen.size === total && total > 0;
+  }
+  const planMemo = new WeakMap();
+  // null when no two panels overlap; else { keep: per panel null | Map(q -> mask), blocks, types, typeOf }
+  function cutPlan(parts) {
+    if (!planMemo.has(parts)) planMemo.set(parts, planOf(parts));
+    return planMemo.get(parts);
+  }
+  function planOf(parts, rounds) {      // rounds: a quick look (for comparing many layouts)
+    const blocks = overlapBlocks(parts); let plan = null;
+    if (blocks.length) {
+      const claimed = new Map();
+      blocks.forEach(b => b.ps.forEach((pi, i) => { if (!claimed.has(pi)) claimed.set(pi, new Set()); b.cells.forEach(c => claimed.get(pi).add(c.qs[i])); }));
+      blocks.forEach(b => { b.opts = blockOptions(parts, b, claimed); });
+      const pick = (API.choose || choose)(parts, blocks, rounds);
+      const keep = parts.map(() => null);
+      blocks.forEach((b, bi) => { b.pick = b.opts[pick[bi]]; b.ps.forEach((pi, i) => { if (!keep[pi]) keep[pi] = new Map(); b.pick.masks[i].forEach(([q, m]) => keep[pi].set(q, m)); }); });
+      const sigs = keep.map(k => k ? [...k].sort((x, y) => x[0] - y[0]).map(([q, m]) => q + ':' + m).join(' ') : ''), types = [], idx = new Map();
+      keep.forEach((k, pi) => { if (!k) return; const s = sigs[pi]; if (!idx.has(s)) { idx.set(s, types.length); types.push({ sig: s, keep: k, parts: [] }); } types[idx.get(s)].parts.push(pi); });
+      types.sort((x, y) => y.parts.length - x.parts.length || x.parts[0] - y.parts[0]);
+      const typeOf = parts.map(() => -1); types.forEach((t, i) => t.parts.forEach(pi => { typeOf[pi] = i; }));
+      plan = { keep, blocks, types, typeOf, cost: blocks.reduce((t, b, bi) => t + cutCost(b, b.pick, nAxOf(parts)), 0) };
+    }
+    return plan;
+  }
+  // blocks where an upper wall lands inside the roof below (roof on both sides of it): that storey's walls are put
+  // together slightly raised and lowered together
+  function markInner(parts, blocks, nAx) {
+    const H = new Set(); parts.forEach((p, i) => { if (nAx[i] === 2) partCells(p).forEach(c => H.add(ck(c[0], c[1], c[2]))); });
+    blocks.forEach(b => {
+      const w = b.ps.find(pi => nAx[pi] !== 2), f = b.ps.find(pi => nAx[pi] === 2); b.inner = false; if (w === undefined || f === undefined) return;
+      const c = b.lo.slice(), d = c.slice(); c[nAx[w]] -= 1; d[nAx[w]] += b.n[nAx[w]]; b.inner = H.has(ck(c[0], c[1], c[2])) && H.has(ck(d[0], d[1], d[2]));
+    });
+  }
+  const nAxOf = parts => parts.map(p => { const w = cross(p.slice(0, 3), p.slice(3, 6)); return w[0] ? 0 : w[1] ? 1 : 2; });
+  // Which option for which block: the fewest different trimmed panels, then the structurally better cuts.
+  // Search: repeated descent with two moves (one block; one whole panel copying the pattern of another), fixed seed.
+  function choose(parts, blocks, rounds) {
+    const nAx = nAxOf(parts);
+    markInner(parts, blocks, nAx);
+    const cost = blocks.map(b => b.opts.map(o => cutCost(b, o, nAx)));
+    const str = blocks.map(b => b.opts.map(o => o.masks.map(mk => mk.map(([q, m]) => q + ':' + m).sort().join(' '))));
+    const at = new Map();                 // panel -> [[block, side], ...]
+    blocks.forEach((b, bi) => b.ps.forEach((pi, i) => { if (!at.has(pi)) at.set(pi, []); at.get(pi).push([bi, i]); }));
+    const pans = [...at.keys()], sig = (pi, pk) => at.get(pi).map(([bi, i]) => str[bi][pk[bi]][i]).sort().join('|');
+    // the same trim seen from a panel, wherever it occurs: "every panel trimmed like this" is changed in one move
+    const strIx = new Map(); blocks.forEach((b, bi) => b.opts.forEach((o, oi) => str[bi][oi].forEach((x, i) => { if (!strIx.has(x)) strIx.set(x, []); strIx.get(x).push([bi, i, oi]); })));
+    let r = 12345; const rnd = n => { r = (r * 16807) % 2147483647; return r % n; };
+    let best = null;
+    const cheapest = blocks.map((b, bi) => cost[bi].indexOf(Math.min(...cost[bi])));
+    const strictN = rounds ? 1 : blocks.length > 60 ? 2 : 4, R = strictN + (rounds ? rounds - 1 : blocks.length > 120 ? 3 : blocks.length > 60 ? 6 : 12);
+    for (let round = 0; round < R; round++) {
+      // the first rounds look only among the strongest cuts (full thickness kept), which the free search can miss
+      const strict = round < strictN, okOpt = blocks.map((b, bi) => b.opts.map((_, i) => i).filter(i => !strict || cost[bi][i] <= cost[bi][cheapest[bi]]));
+      const pk = blocks.map((b, bi) => round === 0 ? cheapest[bi] : okOpt[bi][rnd(okOpt[bi].length)]);
+      const cnt = new Map(), S = new Map();
+      for (const pi of pans) { const s = sig(pi, pk); S.set(pi, s); cnt.set(s, (cnt.get(s) || 0) + 1); }
+      let c = blocks.reduce((t, b, bi) => t + cost[bi][pk[bi]], 0), score = cnt.size * 1000 + c;
+      const attempt = (ch, T) => {        // ch = [[block, option], ...]
+        if (strict && ch.some(([bi, o]) => cost[bi][o] > cost[bi][cheapest[bi]])) return false;
+        const old = ch.map(([bi]) => [bi, pk[bi]]), ps = new Set(); let dc = 0;
+        for (const [bi, o] of ch) { dc += cost[bi][o] - cost[bi][pk[bi]]; pk[bi] = o; blocks[bi].ps.forEach(p => ps.add(p)); }
+        const back = []; for (const p of ps) { const s0 = S.get(p), s1 = sig(p, pk); if (s0 === s1) continue; back.push([p, s0]); const k = cnt.get(s0) - 1; if (k) cnt.set(s0, k); else cnt.delete(s0); cnt.set(s1, (cnt.get(s1) || 0) + 1); S.set(p, s1); }
+        const ns = cnt.size * 1000 + c + dc, d = ns - score;
+        if (d < 0 || (d === 0 && rnd(4) === 0) || (T > 0 && rnd(1000000) / 1000000 < Math.exp(-d / T))) { score = ns; c += dc; return true; }
+        for (const [p, s0] of back) { const s1 = S.get(p), k = cnt.get(s1) - 1; if (k) cnt.set(s1, k); else cnt.delete(s1); cnt.set(s0, (cnt.get(s0) || 0) + 1); S.set(p, s0); }
+        for (const [bi, o] of old) pk[bi] = o; return false;
+      };
+      const N = 150 * blocks.length;
+      for (let it = 0; it < N; it++) {
+        const T = it < 0.8 * N ? 600 * Math.pow(0.01, it / (0.8 * N)) : 0;
+        const mv = rnd(6);
+        if (mv === 0) {                    // replace one trim by another on every panel that has it
+          const bi = rnd(blocks.length), i = rnd(blocks[bi].ps.length), x = str[bi][pk[bi]][i], y = str[bi][rnd(blocks[bi].opts.length)][i]; if (x === y) continue;
+          const ch = new Map();
+          for (const [bj, ij, oj] of strIx.get(x)) if (pk[bj] === oj && !ch.has(bj)) { const o = str[bj].findIndex(z => z[ij] === y); if (o >= 0) ch.set(bj, o); }
+          if (ch.size) attempt([...ch], T);
+        } else if (mv < 4) {               // make a panel equal to another one, where its blocks allow it
+          const p = pans[rnd(pans.length)], want = S.get(pans[rnd(pans.length)]); if (want === S.get(p)) continue;
+          const W = new Set(want.split('|')), ch = []; if (W.size !== at.get(p).length) continue;
+          for (const [bi, i] of at.get(p)) { const o = str[bi].findIndex(x => W.has(x[i])); if (o < 0) { ch.length = 0; break; } if (o !== pk[bi]) ch.push([bi, o]); }
+          if (ch.length) attempt(ch, T);
+        } else { const bi = rnd(blocks.length), o = rnd(blocks[bi].opts.length); if (o !== pk[bi]) attempt([[bi, o]], T); }
+        if (T === 0 && (!best || score < best.score)) best = { score, pk: pk.slice() };
+      }
+      if (!best || score < best.score) best = { score, pk: pk.slice() };
+    }
+    return best.pk;
+  }
+  // structural preference between the upright cuts (see verify/mutual_cuts_2026-12-25):
+  //  along the joint line: both panels keep their full thickness (both OSB skins) and stay interlocked like the other fingers  0
+  //  through the thickness of a wall: a half-thick tongue                                                                     2
+  function cutCost(b, o, nAx) {
+    const thin = b.ps.filter(pi => nAx[pi] === o.d).length;      // panels cut to half their thickness
+    return thin * 2 + (o.flat ? 10 : 0);
+  }
+  // real boxes (mm) of what is left of panel pi after the mutual cuts
+  function partBoxes(parts, pi, M) {
+    const p = parts[pi], o = partOff(p), plan = cutPlan(parts), kp = plan && plan.keep[pi], out = [], ax = kp && partAxes(p);
+    partCells(p).forEach((c, q) => {
+      const lo = [0, 1, 2].map(k => realX(M, c[k], o[k])), hi = [0, 1, 2].map(k => realX(M, c[k] + 1, o[k]));
+      const m = kp && kp.has(q) ? kp.get(q) : 255;
+      if (m === 255) { out.push([lo, hi]); return; }
+      const has = OCT.map(h => (m >> octBit(ax, h)) & 1);          // merge octants into halves where possible
+      const mid = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2);
+      for (let d = 0; d < 3; d++) for (const s of [0, 1]) if (OCT.every((h, i) => !!has[i] === (h[d] === s))) { const a = lo.slice(), b = hi.slice(); if (s) a[d] = mid[d]; else b[d] = mid[d]; out.push([a, b]); return; }
+      OCT.forEach((h, i) => { if (has[i]) out.push([[0, 1, 2].map(k => h[k] ? mid[k] : lo[k]), [0, 1, 2].map(k => h[k] ? hi[k] : mid[k])]); });
+    });
+    return out;
+  }
+  // what is left of a panel, in half cells (world index 2c + h)
+  function halfCells(parts, pi) {
+    const p = parts[pi], plan = cutPlan(parts), kp = plan && plan.keep[pi], ax = partAxes(p), out = [];
+    partCells(p).forEach((c, q) => { const m = kp && kp.has(q) ? kp.get(q) : 255; for (const h of OCT) if (m >> octBit(ax, h) & 1) out.push([2 * c[0] + h[0], 2 * c[1] + h[1], 2 * c[2] + h[2]]); });
+    return out;
+  }
   // common refinement of all bodies' cell grids (exact real geometry of shifted bodies)
   function refinedGrid(parts, M) {
     const boxes = [];
     parts.forEach((p, pi) => {
-      const o = partOff(p);
-      for (const c of partCells(p)) boxes.push([pi, [0, 1, 2].map(k => realX(M, c[k], o[k])), [0, 1, 2].map(k => realX(M, c[k] + 1, o[k]))]);
+      for (const [lo, hi] of partBoxes(parts, pi, M)) boxes.push([pi, lo, hi]);
     });
     const r6 = x => Math.round(x * 1e6) / 1e6;
     const br = [0, 1, 2].map(k => { const S = new Set(); boxes.forEach(b => { S.add(r6(b[1][k])); S.add(r6(b[2][k])); }); return [...S].sort((a, b) => a - b); });
@@ -646,7 +843,84 @@
     return { ok: true, parts: chosen.map(t => tileToPart(t, 0)), F: prob.F, holes: prob.V - prob.F, overlaps, relaxed: !!relax, optimized: !!optimize, optimal: sol.Status === 'Optimal', kinds };
   }
 
-  const API = { PROFILE, PART, partCells, Metric, partOff, realX, realOverlap, needsRefined, partsToBodies, resolveOffsets, tileGeom, assemblyOrder, contactModel, capacityLP, solveCapacity,
+  // the pieces cut off a panel type, as few rectangles as possible, in half cells of the panel's own axes:
+  // {u0,u1,v0,v1, w: 2 through the whole thickness | 0 / 1 only that half of it}
+  function trimRects(keep) {
+    const g = new Map(), out = [];                // "u,v" -> which halves are gone (1 | 2)
+    for (const [q, m] of keep) { const [i, j] = PART[q]; for (let hu = 0; hu < 2; hu++) for (let hv = 0; hv < 2; hv++) { const x = (m >> (hu + 2 * hv) & 1 ? 0 : 1) | (m >> (hu + 2 * hv + 4) & 1 ? 0 : 2); if (x) g.set((2 * i + hu) + ',' + (2 * j + hv), x); } }
+    for (const want of [3, 1, 2]) {
+      const has = (u, v) => g.get(u + ',' + v) === want;
+      for (;;) {
+        let best = null;
+        for (const [k, x] of g) { if (x !== want) continue; const [u, v] = k.split(',').map(Number); if (has(u - 1, v) || has(u, v - 1)) continue;
+          let a = 1; while (has(u + a, v)) a++; let b = 1; while ([...Array(a).keys()].every(d => has(u + d, v + b))) b++;
+          let b2 = 1; while (has(u, v + b2)) b2++; let a2 = 1; while ([...Array(b2).keys()].every(d => has(u + a2, v + d))) a2++;
+          for (const [A, B] of [[a, b], [a2, b2]]) if (!best || A * B > best[0]) best = [A * B, u, v, A, B]; }
+        if (!best) break;
+        const [, u, v, A, B] = best; for (let x = 0; x < A; x++) for (let y = 0; y < B; y++) g.delete((u + x) + ',' + (v + y));
+        out.push({ u0: u, u1: u + A, v0: v, v1: v + B, w: want === 3 ? 2 : want === 1 ? 0 : 1 });
+      }
+    }
+    return out.sort((x, y) => x.v0 - y.v0 || x.u0 - y.u0);
+  }
+  // half-cell index -> mm along a panel or a body (offset o in thicknesses)
+  const halfX = (M, h, o) => { const c = Math.floor(h / 2); return h & 1 ? (realX(M, c, o || 0) + realX(M, c + 1, o || 0)) / 2 : realX(M, c, o || 0); };
+
+  // ------------------------------------------------------------------ layouts that need the fewest special panels
+  // number of different places where panels have to be trimmed (a lower bound for the number of new panel types)
+  function overlapPatterns(parts) {
+    const at = new Map();
+    for (const b of overlapBlocks(parts)) b.ps.forEach((pi, i) => { if (!at.has(pi)) at.set(pi, []); b.cells.forEach(c => at.get(pi).push(c.qs[i])); });
+    return { n: new Set([...at.values()].map(a => a.sort((x, y) => x - y).join())).size, trimmed: at.size };
+  }
+  // equally strong layouts of the same shell: re-solve with other tie-breaking weights
+  function layoutVariants(highs, cubes, first, relax, until, max) {
+    const prob = tilingProblem(cubes), key = ps => ps.map(p => p.slice(0, 9).join()).sort().join(';'), out = [first], seen = new Set([key(first)]);
+    if (prob.error) return out;
+    const costOf = ps => { const m = new Map(prob.tiles.map(t => [tileToPart(t, 0).slice(0, 9).join(), t])); return ps.reduce((s, p) => { const t = m.get(p.slice(0, 9).join()); return s + (t ? KIND_COST[t.kind] || 0 : 0); }, 0); };
+    const c0 = costOf(first), o0 = relax ? overlapBlocks(first).length : 0; let dry = 0;
+    for (let i = 1; i <= 60 && out.length < max && dry < 14 && Date.now() < until; i++) {
+      const t0 = Date.now(); let sol;
+      try { sol = highs.solve(tilingLP(prob, i * 7919, relax, true), { time_limit: 5, mip_rel_gap: 1e-4 }); } catch (e) { break; }
+      if (sol.Status !== 'Optimal') break;
+      const ps = prob.tiles.filter((t, k) => sol.Columns['t' + k] && sol.Columns['t' + k].Primal > 0.5).map(t => tileToPart(t, 0)), k = key(ps);
+      if (seen.has(k) || costOf(ps) > c0 || (relax && overlapBlocks(ps).length > o0)) dry++; else { seen.add(k); out.push(ps); dry = 0; }
+      if (Date.now() - t0 > 2500) break;
+    }
+    return out;
+  }
+  // partsPer[i] = a layout of split unit i -> the layouts, equally strong, that together need the fewest new panel types
+  function fewestTypes(highs, cubes, floors, partsPer, relaxed, budget) {
+    const split = storeySplit(cubes, floors), U = split.units, T0 = Date.now(), B = budget || 6000;
+    const join = pp => split.levels.length ? joinStoreys(cubes, Object.assign({}, split, { units: U.slice(0, pp.length) }), pp) : pp[0];
+    const base = overlapPatterns(join(partsPer));
+    if (!base.n || (U.length === 1 && base.n < 2)) return { cands: [{ partsPer, n: base.n }], before: base.n };
+    const cap = U.length > 1 ? 24 : 40, memo = new Map(), vars = U.map((u, i) => {
+      // storeys of the same shape share their variants (moved to their place)
+      const lo = [0, 1, 2].map(k => Math.min(...u.cubes.map(c => c[k]))), sh = u.cubes.map(c => k3(c.map((x, k) => x - lo[k]))).sort().join(';');
+      const mv = (ps, s) => ps.map(p => [...p.slice(0, 6), p[6] + 6 * s * lo[0], p[7] + 6 * s * lo[1], p[8] + 6 * s * lo[2], ...p.slice(9)]);
+      if (!memo.has(sh)) memo.set(sh, layoutVariants(highs, u.cubes, partsPer[i], relaxed && relaxed[i], T0 + B * 0.5 * (memo.size + 1) / U.length, cap).map(ps => mv(ps, -1)));
+      return memo.get(sh).map(ps => mv(ps, 1));
+    });
+    const score = pp => { const o = overlapPatterns(join(pp)); return o.n * 1000 + o.trimmed; };
+    // storey by storey, keeping the combinations whose panels overlap in the fewest different ways (all of those that tie)
+    let beam = vars[0].map(v => [U.length === 1 ? score([v]) : 0, [v]]);
+    for (let i = 1; i < U.length; i++) {
+      const next = [], until = T0 + B * (0.5 + 0.3 * i / (U.length - 1)), W = i === U.length - 1 ? 400 : 24;
+      search: for (const v of vars[i]) for (const [, pp] of beam) { if (Date.now() > until && next.length) break search; const q = [...pp, v]; next.push([score(q), q]); }
+      beam = next.sort((a, b) => a[0] - b[0]).slice(0, W);
+    }
+    // a quick plan of each, then the full plan of the most promising
+    const quick = pp => { const pl = planOf(join(pp), 2); return pl ? pl.types.length * 1000 + pl.cost : 0; };
+    const top = []; for (const [, pp] of beam.sort((a, b) => a[0] - b[0])) { if (top.length > 7 && Date.now() - T0 > B * 0.9) break; top.push([quick(pp), pp]); }
+    const looked = top.length; top.sort((a, b) => a[0] - b[0]); top.length = Math.min(top.length, 12);
+    // cands[0] = the layout we started from; then the others, fewest new panel types first (the caller compares their sag)
+    const rate = pp => { const pl = cutPlan(join(pp)); return { partsPer: pp, n: pl ? pl.types.length : 0, cost: pl ? pl.cost : 0 }; };
+    const c0 = rate(partsPer), rest = top.map(t => rate(t[1])).filter(c => c.n < c0.n || (c.n === c0.n && c.cost < c0.cost - 0.5)).sort((a, b) => a.n - b.n || a.cost - b.cost).slice(0, 9);
+    return { cands: [c0, ...rest], looked, before: c0.n, variants: vars.map(v => v.length), ms: Date.now() - T0 };
+  }
+
+  const API = { overlapBlocks, cutPlan, partBoxes, partAxes, halfCells, halfX, trimRects, overlapPatterns, fewestTypes, PROFILE, PART, partCells, Metric, partOff, realX, realOverlap, needsRefined, partsToBodies, resolveOffsets, tileGeom, assemblyOrder, contactModel, capacityLP, solveCapacity,
     tilingProblem, tilingLP, solveTiling, surfaceOf, cross, tileKind, KIND_COST, layoutKinds, storeyLevels, storeySplit, joinStoreys, sharedSquares };
   root.FH = API;
   if (typeof module === 'object' && module.exports) module.exports = API;
@@ -707,6 +981,12 @@
         if (msg.type === 'tile') {
           const r = solveTiling(highs, msg.cubes, msg.timeLimit, msg.relax, msg.optimize);
           root.postMessage({ id: msg.id, type: 'tile', result: r });
+        } else if (msg.type === 'settle') {          // sag of the finished shell under its own weight (mm)
+          if (!root.FHD) importScripts('dyn.js');
+          const r = root.FHD.simulate(root.FHD.buildModel(msg.parts, Metric(msg.panel[0], msg.panel[1]), {}), () => [0, 0, 0], 1.2, { muG: 0.4, fps: 5 });
+          root.postMessage({ id: msg.id, type: 'settle', result: { mm: r.settleJoint * 1000, grade: root.FHD.settleGrade(r) } });
+        } else if (msg.type === 'fewest') {
+          root.postMessage({ id: msg.id, type: 'fewest', result: fewestTypes(highs, msg.cubes, msg.floors, msg.partsPer, msg.relaxed, msg.budget) });
         } else if (msg.type === 'analyze') {
           const mk = msg.sig ? msg.sig + '|' + msg.panel.join('_') : null;      // the analysis sends one direction per call: build the model once
           let model = mk && modelMemo.k === mk ? modelMemo.m : null;

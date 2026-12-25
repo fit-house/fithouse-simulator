@@ -20,7 +20,9 @@
   }
   function sequence(parts, M, opts) {
     opts = opts || {};
-    const n = parts.length, rawCells = parts.map(FH.partCells);
+    // panels trimmed where they overlapped (FH.cutPlan) are followed in half cells, exactly as they are cut
+    const plan = FH.cutPlan ? FH.cutPlan(parts) : null, H = plan ? 2 : 1;
+    const n = parts.length, rawCells = plan ? parts.map((_, p) => FH.halfCells(parts, p)) : parts.map(FH.partCells);
     const owner = new Map(); let zmin = 1e9;
     rawCells.forEach((cs, p) => cs.forEach(c => { owner.set(ck(c[0], c[1], c[2]), p); if (c[2] < zmin) zmin = c[2]; }));
     // for relaxed layouts with shared overlap corners, assign each shared cell to its owning panel
@@ -41,9 +43,14 @@
     // blockers[d][p]: panels in the way when p translates along direction d (d = 2*axis + (0:-, 1:+))
     const blockers = [];
     for (let d = 0; d < 6; d++) { blockers.push([]); for (let p = 0; p < n; p++) blockers[d].push(new Set()); }
+    // trimmed walls that reach into the roof they stand on: that roof does not stop them sideways while they are held
+    // raised by the depth of the cut (the walls of the storey go together raised, then come down in one go)
+    const soft = plan && parts.some(p => p[13] === 1) ? blockers.map(L => L.map(() => new Set())) : null, zr = plan ? cells.map(cs => cs.reduce((r, c) => [Math.min(r[0], c[2]), Math.max(r[1], c[2])], [1e9, -1e9])) : null;
+    const stands = (p, q) => normalAx[p] !== 2 && normalAx[q] === 2 && zr[p][0] >= zr[q][0] && zr[p][0] <= zr[q][1] && zr[p][1] > zr[q][1];
+    const block = (d, p, q) => { if (soft && d < 4 && (stands(p, q) || stands(q, p))) soft[d][p].add(q); else blockers[d][p].add(q); };
     // a panel goes in by a straight move along one axis over a working distance D (one grid module, about 0.76 m):
     // p is blocked in a direction if another panel occupies a cell within D ahead of one of p's cells on the same line
-    const D = (opts && opts.sweep) || 6;
+    const D = ((opts && opts.sweep) || 6) * H;
     for (let ax = 0; ax < 3; ax++) {
       const lines = new Map();
       cells.forEach((cs, p) => {
@@ -58,8 +65,8 @@
         L.sort((x, y) => x[0] - y[0]);
         for (let i = 0; i < L.length; i++) {
           const [v, p] = L[i];
-          for (let j = i + 1; j < L.length && L[j][0] <= v + D; j++) if (L[j][1] !== p) blockers[2 * ax + 1][p].add(L[j][1]);
-          for (let j = i - 1; j >= 0 && L[j][0] >= v - D; j--) if (L[j][1] !== p) blockers[2 * ax][p].add(L[j][1]);
+          for (let j = i + 1; j < L.length && L[j][0] <= v + D; j++) if (L[j][1] !== p) block(2 * ax + 1, p, L[j][1]);
+          for (let j = i - 1; j >= 0 && L[j][0] >= v - D; j--) if (L[j][1] !== p) block(2 * ax, p, L[j][1]);
         }
       }
     }
@@ -106,7 +113,7 @@
     // floor first: every floor goes in before the walls standing on it
     const floorsUnder = parts.map(() => []);
     for (let p = 0; p < n; p++) if (isFloor[p]) for (const q of touch[p]) if (normalAx[q] !== 2 && zlo[q] >= zlo[p]) floorsUnder[q].push(p);
-    const cellM = M ? M.a / 6000 : 0.1;              // metres per cell (approx.)
+    const cellM = (M ? M.a / 6000 : 0.1) / H;              // metres per cell (approx.)
     // panels never supported from below, even when finished (ceilings / soffits held by friction only)
     const reach = new Uint8Array(n), stack = [];
     for (let p = 0; p < n; p++) if (onGround[p]) { reach[p] = 1; stack.push(p); }
@@ -124,8 +131,8 @@
         for (const q of touch[p]) if (placed[q] && phase[q] > phase[p]) { outOfPhase = true; break; }
         if (phase[p] < phMax) gviol++;
         const hmin = zp < n ? zlo[byZ[zp]] : zlo[p];
-        let dirCost = 9, dir = -1;
-        for (let d = 0; d < 6; d++) if (cnt[p * 6 + d] === 0 && !groundBlk[p * 6 + d]) { const c = d === 5 ? 0 : d === 4 ? 3 : 1; if (c < dirCost) { dirCost = c; dir = d; } }
+        let dirCost = 9, dir = -1, lift = false;
+        for (let d = 0; d < 6; d++) if (cnt[p * 6 + d] === 0 && !groundBlk[p * 6 + d]) { let c = d === 5 ? 0 : d === 4 ? 3 : 1, up = false; if (soft) for (const q of soft[d][p]) if (placed[q]) { up = true; c += 1; break; } if (c < dirCost) { dirCost = c; dir = d; lift = up; } }
         let supported = onGround[p] === 1; if (!supported) for (const q of below[p]) if (placed[q]) { supported = true; break; }
         const first = i === 0;
         let braced = normalAx[p] === 2 || first, tied = first;
@@ -139,7 +146,7 @@
           if (beforeFloor) flate++;
           if (isFloor[p] && dir === 4) fbelow++;
           cost += (supported ? 0 : 10000) + (braced ? 0 : 2000) + (tied ? 0 : 1000) + 200 * dirCost + 40 * Math.min(ab, 10) + 5 * dist;
-          info.push({ dir, supported, braced, early: outOfPhase, glate: phase[p] < phMax, beforeFloor, floorBelow: isFloor[p] && dir === 4 });
+          info.push({ dir, supported, braced, early: outOfPhase, glate: phase[p] < phMax, beforeFloor, floorBelow: isFloor[p] && dir === 4, lift });
         }
         placed[p] = 1; last = p; for (const qd of blocks[p]) cnt[qd]++;
         if (phase[p] > phMax) phMax = phase[p];
@@ -190,7 +197,13 @@
       return out;
     }
     const order = ruleOrder(), ev = evaluate(order), info = ev.info;
-    order.forEach((p, i) => { if (info[i]) { info[i].hang = !reach[p]; info[i].role = role[p]; info[i].corner = isCorner[p]; info[i].mesh = meshAt[i]; info[i].storey = Math.max(1, Math.floor(phase[p] / 2) - (role[p] === 2 ? 1 : 0)); } });
+    order.forEach((p, i) => { if (info[i]) { info[i].hang = !reach[p]; info[i].role = role[p]; info[i].corner = isCorner[p]; info[i].mesh = Math.round(meshAt[i] / (H * H)); info[i].storey = Math.max(1, Math.floor(phase[p] / 2) - (role[p] === 2 ? 1 : 0)); } });
+    if (soft) {          // one raised wall means the whole ring of walls of that storey is raised with it
+      const up = new Map();
+      order.forEach((p, i) => { if (info[i].lift) { let z = zr[p][0]; for (const d of [0, 1, 2, 3]) for (const q of soft[d][p]) if (stands(p, q)) up.set(phase[p], Math.max(up.get(phase[p]) || 0, (zr[q][1] + 1 - z) / 2)); } });
+      order.forEach((p, i) => { info[i].lift = normalAx[p] !== 2 && up.has(phase[p]) ? up.get(phase[p]) : 0; });     // in panel thicknesses
+      up.forEach((v, ph) => { let last = -1; order.forEach((p, i) => { if (phase[p] === ph && normalAx[p] !== 2) last = i; }); if (last >= 0) info[last].lower = v; });
+    }
     const blockedN = info.filter(x => x.blocked).length;
     return { order, info, rule: true, complete: blockedN === 0, removable: n - blockedN, core: 0, cost: ev.key[8], blockedN, hangN: reach.reduce((a, x) => a + (x ? 0 : 1), 0),
       shoring: ev.key[5], bracing: ev.key[6], fromBelow: ev.key[7], floorsFromBelow: ev.key[1] };

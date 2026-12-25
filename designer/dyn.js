@@ -58,9 +58,9 @@
     const mass = new Float64Array(n), com = new Float64Array(3 * n), I0 = new Float64Array(9 * n), I0inv = new Float64Array(9 * n);
     let zmin = 1e9;
     parts.forEach((p, i) => {
-      const o = FH.partOff(p); let m = 0; const S = [0, 0, 0], J = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-      for (const c of FH.partCells(p)) {
-        const lo = [0, 1, 2].map(k => FH.realX(M, c[k], o[k]) / 1000), hi = [0, 1, 2].map(k => FH.realX(M, c[k] + 1, o[k]) / 1000);
+      let m = 0; const S = [0, 0, 0], J = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+      for (const [l, h] of FH.partBoxes(parts, i, M)) {          // what is left of the panel after the mutual cuts
+        const lo = l.map(x => x / 1000), hi = h.map(x => x / 1000);
         if (lo[2] < zmin) zmin = lo[2];
         const dm = opt.rho * (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]); m += dm;
         const cc = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2), sq = [0, 1, 2].map(k => (lo[k] * lo[k] + lo[k] * hi[k] + hi[k] * hi[k]) / 3);

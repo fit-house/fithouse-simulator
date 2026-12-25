@@ -47,7 +47,7 @@
     mode: 'gallery', sel: null,
     direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, mag: 1,
     levelOff: false, sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: !DESIGN, buildStep: 0, playingBuild: false,
-    shaking: false, shakeTime: 0, collapsed: false, brush: '3', snap3: false,
+    shaking: false, cutView: 'pink', cutType: -1, shakeTime: 0, collapsed: false, brush: '3', snap3: false,
     panel: { a: 760, t: 120 },
   };
   const MUS = D.mus, DIRS = D.dirs;
@@ -211,7 +211,8 @@
       return T('この表示環境では計算エンジン（WebAssembly）を読み込めませんでした。フォルダ版（起動.command）で開くと計算できます。', 'The calculation engine (WebAssembly) could not be loaded in this viewer. Open the folder version (起動.command) to run calculations.');
     return m;
   }
-  const partsSig = parts => { let h = 0; const s = JSON.stringify(parts); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return parts.length + ':' + h; };
+  // '#m1': panels that overlap are trimmed on both sides (FH.cutPlan); results saved for the older one-sided notch no longer match
+  const partsSig = parts => { let h = 0; const s = JSON.stringify(parts); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return parts.length + ':' + h + (FH.cutPlan(parts) ? '#m1' : ''); };
 
   // ------------------------------------------------------------------ three.js scene
   let scene, camera, renderer, assemblyGroup, gridHelper, raycaster, planeGround, dirLight;
@@ -231,10 +232,51 @@
   const extr = new THREE.ExtrudeGeometry(partShape, { depth: 100, bevelEnabled: false });
   const PART_POS = (extr.index ? extr.toNonIndexed() : extr).getAttribute('position').array;
   const PART_EDGE = new THREE.EdgesGeometry(extr, 20).getAttribute('position').array;
-  const NV = PART_POS.length / 3, NE = PART_EDGE.length / 3;
   // canonical vertex -> integer cell boundary (U,V,W multiples of 100 mm)
-  const PART_IDX = Int16Array.from(PART_POS, x => Math.round(x / 100));
-  const EDGE_IDX = Int16Array.from(PART_EDGE, x => Math.round(x / 100));
+  const PART_IDX = Int16Array.from(PART_POS, x => Math.round(x / 100) * 2);      // in half cells
+  const EDGE_IDX = Int16Array.from(PART_EDGE, x => Math.round(x / 100) * 2);
+  // surface of a trimmed panel (what FH.cutPlan leaves of it): triangles and feature edges, in half cells
+  const trimGeoCache = new Map();
+  function trimGeo(type) {
+    if (trimGeoCache.has(type.sig)) return trimGeoCache.get(type.sig);
+    const S = new Set(), id = (i, j, k) => (i + 2) * 4096 + (j + 2) * 8 + k + 2;
+    FH.PART.forEach(([i, j], q) => { const m = type.keep.has(q) ? type.keep.get(q) : 255; for (let b = 0; b < 8; b++) if (m >> b & 1) S.add(id(2 * i + (b & 1), 2 * j + (b >> 1 & 1), b >> 2 & 1)); });
+    const N = [14, 38, 2], pos = [], edge = [], seenE = new Set();
+    for (let a = 0; a < 3; a++) {
+      const b = (a + 1) % 3, c = (a + 2) % 3;                       // (b, c) is right-handed seen from +a
+      for (let pl = 0; pl <= N[a]; pl++) for (const sg of [1, -1]) {
+        const at = (x, y, z) => { const r = [0, 0, 0]; r[a] = x; r[b] = y; r[c] = z; return S.has(id(r[0], r[1], r[2])); };
+        const F = new Set(); for (let y = 0; y < N[b]; y++) for (let z = 0; z < N[c]; z++) if (sg > 0 ? at(pl - 1, y, z) && !at(pl, y, z) : at(pl, y, z) && !at(pl - 1, y, z)) F.add(y * 64 + z);
+        if (!F.size) continue;
+        // directed outline, solid on the left; at a point where two corners touch, turn left so that the pieces stay apart
+        const seg = new Map(), add = (p, q) => { const k = p[0] * 64 + p[1]; if (!seg.has(k)) seg.set(k, []); seg.get(k).push(q); };
+        for (const k of F) { const y = k >> 6, z = k & 63; if (!F.has(k - 1) || z === 0) add([y, z], [y + 1, z]); if (!F.has(k + 64)) add([y + 1, z], [y + 1, z + 1]); if (!F.has(k + 1) || z === 63) add([y + 1, z + 1], [y, z + 1]); if (!F.has(k - 64)) add([y, z + 1], [y, z]); }
+        const loops = [];
+        for (const [k0, L0] of seg) while (L0.length) {
+          let p = [k0 >> 6, k0 & 63], q = L0.pop(); const loop = [p], start = k0;
+          for (;;) {
+            loop.push(q); const k = q[0] * 64 + q[1]; if (k === start) break;
+            const L = seg.get(k), d = [q[0] - p[0], q[1] - p[1]]; let bi = 0;
+            if (L.length > 1) bi = L.findIndex(r => d[0] * (r[1] - q[1]) - d[1] * (r[0] - q[0]) > 0); if (bi < 0) bi = 0;
+            p = q; q = L.splice(bi, 1)[0];
+          }
+          loop.pop();
+          const n = loop.length; loops.push(loop.filter((q1, i) => { const p1 = loop[(i + n - 1) % n], r1 = loop[(i + 1) % n]; return (q1[0] - p1[0]) * (r1[1] - q1[1]) !== (q1[1] - p1[1]) * (r1[0] - q1[0]); }));
+        }
+        const area = L => L.reduce((s, p, i) => { const q = L[(i + 1) % L.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+        const inside = (p, L) => { let r = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) if ((L[i][1] > p[1]) !== (L[j][1] > p[1]) && p[0] < (L[j][0] - L[i][0]) * (p[1] - L[i][1]) / (L[j][1] - L[i][1]) + L[i][0]) r = !r; return r; };
+        const outer = loops.filter(L => area(L) > 0).map(L => ({ L, holes: [] }));
+        loops.filter(L => area(L) < 0).forEach(H => { const P = [H[0][0] + 0.01, H[0][1] + 0.01], o = outer.find(o => inside(P, o.L)) || outer[0]; if (o) o.holes.push(H); });
+        const put = (arr, q) => { const r = [0, 0, 0]; r[a] = pl; r[b] = q[0]; r[c] = q[1]; arr.push(r[0], r[1], r[2]); };
+        for (const { L, holes } of outer) {
+          const V2 = X => X.map(q => new THREE.Vector2(q[0], q[1])), all = L.concat(...holes);
+          for (const t of THREE.ShapeUtils.triangulateShape(V2(L), holes.map(V2))) (sg > 0 ? t : [t[0], t[2], t[1]]).forEach(i => put(pos, all[i]));
+        }
+        for (const L of loops) L.forEach((q, i) => { const r = L[(i + 1) % L.length], e = []; put(e, q); put(e, r); const k = [e.slice(0, 3).join(), e.slice(3).join()].sort().join('|'); if (!seenE.has(k)) { seenE.add(k); edge.push(...e); } });
+      }
+    }
+    const g = { pos: Int16Array.from(pos), edge: Int16Array.from(edge) }; trimGeoCache.set(type.sig, g); return g;
+  }
 
   function cellsExtent(parts) {
     const loMM = [1e12, 1e12, 1e12], hiMM = [-1e12, -1e12, -1e12];
@@ -251,21 +293,23 @@
   const makeMap = off => (x, y, z) => [(x - off[0]) / 1000, (z - off[2]) / 1000, -(y - off[1]) / 1000];
 
   function buildAssemblyMeshes(parts, order, map) {
-    const N = order.length;
+    const N = order.length, plan = FH.cutPlan(parts), geoOf = pi => plan && plan.typeOf[pi] >= 0 ? trimGeo(plan.types[plan.typeOf[pi]]) : { pos: PART_IDX, edge: EDGE_IDX };
+    // every panel takes the same number of vertices; shorter ones are filled up with a repeated point
+    const NV = Math.max(PART_IDX.length, ...(plan ? plan.types.map(t => trimGeo(t).pos.length) : [])) / 3, NE = Math.max(EDGE_IDX.length, ...(plan ? plan.types.map(t => trimGeo(t).edge.length) : [])) / 3;
     const pos = new Float32Array(N * NV * 3), col = new Float32Array(N * NV * 3);
     const epos = new Float32Array(N * NE * 3), ecol = new Float32Array(N * NE * 3);
     order.forEach((pi, n) => {
       const p = parts[pi], u = p.slice(0, 3), v = p.slice(3, 6), w = FH.cross(u, v), off = FH.partOff(p);
-      const X0 = c => FH.realX(metric, c, off[0]), X1 = c => FH.realX(metric, c, off[1]), X2 = c => FH.realX(metric, c, off[2]);
-      const o = [0, 1, 2].map(k => p[6 + k] + (u[k] < 0 ? 1 : 0) + (v[k] < 0 ? 1 : 0) + (w[k] < 0 ? 1 : 0));
+      const X0 = h => FH.halfX(metric, h, off[0]), X1 = h => FH.halfX(metric, h, off[1]), X2 = h => FH.halfX(metric, h, off[2]);
+      const o = [0, 1, 2].map(k => 2 * (p[6 + k] + (u[k] < 0 ? 1 : 0) + (v[k] < 0 ? 1 : 0) + (w[k] < 0 ? 1 : 0)));
       const put = (src, dst, cnt, base) => {
         for (let k = 0; k < cnt; k++) {
-          const U = src[3 * k], V = src[3 * k + 1], W = src[3 * k + 2];
+          const j = 3 * k < src.length ? 3 * k : 0, U = src[j], V = src[j + 1], W = src[j + 2];
           const q = map(X0(o[0] + U * u[0] + V * v[0] + W * w[0]), X1(o[1] + U * u[1] + V * v[1] + W * w[1]), X2(o[2] + U * u[2] + V * v[2] + W * w[2]));
           dst.set(q, 3 * (base + k));
         }
       };
-      put(PART_IDX, pos, NV, n * NV); put(EDGE_IDX, epos, NE, n * NE);
+      const G = geoOf(pi); put(G.pos, pos, NV, n * NV); put(G.edge, epos, NE, n * NE);
     });
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -289,7 +333,7 @@
       cTone.fill(pi, n * NV, (n + 1) * NV);
     });
     g.setAttribute('cutNormal', new THREE.BufferAttribute(cutNormal, 3)); g.setAttribute('cutOrigin', new THREE.BufferAttribute(cutOrigin, 3)); g.setAttribute('cutTone', new THREE.BufferAttribute(cTone, 1));
-    return { g, eg, basePos: pos.slice(), baseEPos: epos.slice(), baseCutNormal: cutNormal.slice(), baseCutOrigin: cutOrigin.slice(), restCutN, restCutO };
+    return { NV, NE, g, eg, basePos: pos.slice(), baseEPos: epos.slice(), baseCutNormal: cutNormal.slice(), baseCutOrigin: cutOrigin.slice(), restCutN, restCutO };
   }
 
   let A = null, blockGroup = null, ghostMesh = null, stepArrow = null;
@@ -304,7 +348,7 @@
     m.onBeforeCompile = sh => {
       sh.uniforms.uPlane = { get value() { return SEC.plane.set(clipPlane.normal.x, clipPlane.normal.y, clipPlane.normal.z, clipPlane.constant); } }; sh.uniforms.uGroup = { get value() { return assemblyGroup.position; } }; sh.uniforms.uCam = { get value() { return camera.position; } };   // three does not upload cameraPosition for basic materials
       sh.uniforms.uT = { get value() { return SEC.t; } }; sh.uniforms.uTo = { get value() { return SEC.tO; } };
-      sh.uniforms.uOvLo = { value: SEC.ovLo }; sh.uniforms.uOvHi = { value: SEC.ovHi }; sh.uniforms.uOvN = { get value() { return (Q.t && Q.t.length) ? 0 : SEC.ovN; } };
+      sh.uniforms.uOvLo = { value: SEC.ovLo }; sh.uniforms.uOvHi = { value: SEC.ovHi }; sh.uniforms.uOvN = { get value() { return (Q.t && Q.t.length) || state.cutView === 'cut' ? 0 : SEC.ovN; } };
       sh.vertexShader = 'attribute vec3 cutNormal; attribute vec3 cutOrigin; attribute float cutTone;\nvarying vec3 vCutN; varying vec3 vCutO; varying float vTone; varying vec3 vWorldP;\n' +
         sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vCutN = cutNormal; vCutO = cutOrigin; vTone = cutTone; vWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       sh.fragmentShader = 'uniform vec4 uPlane; uniform vec3 uGroup; uniform vec3 uCam; uniform float uT; uniform float uTo; uniform vec3 uOvLo[16]; uniform vec3 uOvHi[16]; uniform int uOvN;\nvarying vec3 vCutN; varying vec3 vCutO; varying float vTone; varying vec3 vWorldP;\n' +
@@ -402,21 +446,25 @@
   function stepDesc(k) {
     if (!A || !A.orderInfo) return null;
     const inf = A.orderInfo[k - 1]; if (!inf) return null;
-    let how, role = null;
+    let how, role = null, type = -1;
     if (inf.core) how = T('互いにかみ合う部分：1枚ずつまっすぐには入らないため、まとめて同時に組む（壁を少し浮かせて床を差し込むなど）', 'Interlocked group: these panels cannot go in one at a time by straight moves, so they are put together at the same time (e.g. holding the walls slightly raised while the floor slides in)');
     else if (inf.blocked) how = T('まっすぐには差し込めない：隣のパネルを少し浮かせる・ずらすなどの工夫が必要', 'Cannot go in by one straight move: lift or shift a neighbouring panel slightly to fit it');
     else how = inf.dir === 5 ? T('上から下ろす', 'Lower from above') : inf.dir === 4 ? T('下から押し上げる', 'Push up from below') : T('横から差し込む', 'Slide in sideways');
+    const liftMM = x => fmtD(x * metric.t);
+    if (inf.lift && !inf.core && !inf.blocked) how = T(`${liftMM(inf.lift)}mm浮かせて（台に載せて）`, `Held ${liftMM(inf.lift)} mm up on blocks: `) + how;
+    if (inf.lower) how += T(`。これでこの階の壁がそろうので、台を抜いて全体を${liftMM(inf.lower)}mm下ろし、下の階にはめる`, `. The walls of this storey are now complete: take out the blocks and lower them together by ${liftMM(inf.lower)} mm into the storey below`);
     if (inf.role != null && !inf.core) {
       const st = inf.storey || 1;
       role = inf.role === 0 ? T(`${st}層目の床`, `tier ${st} floor`) : inf.role === 1 ? (inf.corner ? T(`${st}層目の壁（角）`, `tier ${st} corner wall`) : T(`${st}層目の壁`, `tier ${st} wall`))
         : inf.role === 2 ? T(`${st}層目の天井`, `tier ${st} ceiling`) : T(`${st}層目の床（${st - 1}層目の天井）`, `tier ${st} floor (ceiling of tier ${st - 1})`);
     }
+    { const plan = curPlan(), t = plan ? plan.typeOf[A.order[k - 1]] : -1; if (t >= 0) { type = t; if (role) role += T(`・型${typeName(t)}`, `, type ${typeName(t)}`); } }
     const mesh = inf.role != null && !inf.core && inf.mesh != null && k > 1 ? T(`噛み合う面 ${inf.mesh}`, `${inf.mesh} faces interlocked`) : '';
     const warn = [];
     if (inf.floorBelow) warn.push(T('床を先に置く原則の例外：ほぞのかみ合いのため、壁を入れたあとに下から押し上げる', 'exception to floor-first: the joints only let this floor go in after its walls, pushed up from below'));
     if (!inf.core && !inf.supported) warn.push(inf.hang ? T('仮の支えが必要（完成後も下から支えがないため、木栓などで固定）', 'needs shoring – and pinning (e.g. dowels), as nothing supports it from below even when finished') : T('仮の支えが必要（下のパネルが入るまで）', 'needs temporary shoring until the panel below is in'));
     if (!inf.core && !inf.braced) warn.push(T('倒れ止めの控えが必要', 'needs temporary bracing'));
-    return { inf, role, how, mesh, warn };
+    return { inf, role, how, mesh, warn, type };
   }
   function stepInfoText() {
     if (!A || !A.orderInfo || !current || !current.parts) return null;
@@ -504,15 +552,81 @@
     stepArrow.setLength(len, Math.min(0.18, len * 0.35), 0.10);
     stepArrow.visible = true;
   }
+  // ------------------------------------------------------------------ new panel types (panels trimmed where they overlap)
+  const TYPE_COL = [0x4f9d97, 0x8f7cc3, 0x9aa83f, 0xc77f5a, 0x5b8db8, 0xb0678f, 0x7d8a96, 0xb89a3c].map(h => new THREE.Color(h));
+  const typeName = i => (i < 26 ? '' : String.fromCharCode(64 + Math.floor(i / 26))) + String.fromCharCode(65 + i % 26);
+  const typeHex = i => '#' + TYPE_COL[i % TYPE_COL.length].getHexString();
+  const WHITE = new THREE.Color(0xffffff);
+  const curPlan = () => A && A.parts ? FH.cutPlan(A.parts) : null;
+  const typeBadge = i => `<span class="ct-badge" style="background:${typeHex(i)}">${typeName(i)}</span>`;
+  // plan of a panel seen on its face, long side across; what is cut off is pink (hatched: only half of the thickness)
+  function typeSVG(type, i, big) {
+    const M = metric, X = h => FH.halfX(M, h, 0), [sw, sl] = M.panel, m = big ? 60 : 24, f = v => +v.toFixed(1), id = 'ch' + i + (big ? 'b' : 's');
+    const out = FH.PROFILE.map(([x, y]) => `${f(X(y / 50))},${f(X(x / 50))}`).join(' ');
+    const R = FH.trimRects(type.keep), k = big ? 1 : 1.6;
+    let s = `<svg class="ct-svg" viewBox="${-m} ${-m} ${f(sl + 2 * m)} ${f(sw + 2 * m)}" role="img" aria-label="${esc(T(`型${typeName(i)}の図：ピンクが削る所`, `Type ${typeName(i)}: pink is cut off`))}"><defs><pattern id="${id}" width="44" height="44" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="44" height="44" fill="#ff4fd8" fill-opacity=".18"/><rect width="16" height="44" fill="#ff4fd8"/></pattern></defs>`;
+    s += `<polygon points="${out}" fill="#f1dfc6" stroke="#171717" stroke-width="${8 * k}" stroke-linejoin="round"/>`;
+    R.forEach((r, n) => {
+      const x = X(r.v0), y = X(r.u0), w = X(r.v1) - x, h = X(r.u1) - y;
+      s += `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="${r.w === 2 ? '#ff4fd8' : `url(#${id})`}" stroke="#d6339f" stroke-width="${8 * k}"/>`;
+      if (big) { const cx = Math.max(50, Math.min(sl - 50, x < sl / 2 ? x + w + 58 : x - 58)), cy = y + h / 2; s += `<circle cx="${f(cx)}" cy="${f(cy)}" r="42" fill="#fff" stroke="#171717" stroke-width="6"/><text x="${f(cx)}" y="${f(cy + 19)}" text-anchor="middle" font-size="54" font-weight="700" font-family="Arimo, sans-serif" fill="#171717">${n + 1}</text>`; }
+    });
+    return s + '</svg>';
+  }
+  const typeRole = (type, parts) => {
+    const c = [0, 0]; type.parts.forEach(pi => { const p = parts[pi]; c[p[2] || p[5] ? 0 : 1]++; });
+    return [c[0] ? T(`壁 ${c[0]}枚`, `${c[0]} wall`) : '', c[1] ? T(`床・天井 ${c[1]}枚`, `${c[1]} floor/ceiling`) : ''].filter(Boolean).join(T('・', ', '));
+  };
+  const cutBox = document.createElement('div'); cutBox.className = 'cut-box'; cutBox.hidden = true;
+  { const host = DESIGN ? $('asmBreakBox') : $('anaBox'); host.parentNode.insertBefore(cutBox, host); }
+  let cutSig = null;
+  function setCutView(v, type) { state.cutView = v; state.cutType = type == null ? -1 : type; renderCuts(); paint(); }
+  function renderCuts() {
+    const plan = curPlan(); cutBox.hidden = !plan; if (!plan) { cutSig = null; closeCutDlg(); return; }
+    if (state.cutType >= plan.types.length) state.cutType = -1;
+    const sig = partsSig(A.parts) + '|' + panelKey() + '|' + LANG + '|' + state.cutView + '|' + state.cutType;
+    if (sig === cutSig) return; cutSig = sig;
+    const n = A.parts.length, nt = plan.types.reduce((s, t) => s + t.parts.length, 0);
+    cutBox.innerHTML = `<div class="ct-head"><span class="field-label">${T('新しく必要なパネル', 'New panels needed')}</span><b>${T(`${plan.types.length}種類・${nt}枚`, `${plan.types.length} type${plan.types.length > 1 ? 's' : ''}, ${nt} panels`)}</b></div>`
+      + `<p class="ct-lead">${T(`重なる所は、垂直の面で切り分け、重なる2枚を半分ずつ削って組みます。残りの${n - nt}枚は標準のパネルのままです。`, `Where two panels overlap, the overlap is divided by an upright plane and both are trimmed by half. The other ${n - nt} panels stay standard.`)}</p>`
+      + `<div class="seg-tray ct-seg" role="group"><button class="seg-btn${state.cutView === 'pink' ? ' active' : ''}" data-cv="pink" aria-pressed="${state.cutView === 'pink'}">${T('重なる所', 'Overlaps')}</button><button class="seg-btn${state.cutView === 'cut' ? ' active' : ''}" data-cv="cut" aria-pressed="${state.cutView === 'cut'}">${T('削った形', 'Trimmed')}</button></div>`
+      + plan.types.map((t, i) => { const R = FH.trimRects(t.keep);
+        return `<button class="ct-card${state.cutView === 'cut' && state.cutType === i ? ' active' : ''}" data-ct="${i}" aria-pressed="${state.cutView === 'cut' && state.cutType === i}" title="${esc(T('押すと、この型のパネルだけを3Dで色付けします', 'Press to colour only the panels of this type in 3D'))}"><span class="ct-row">${typeBadge(i)}<b>${T(`型${typeName(i)}`, `Type ${typeName(i)}`)}</b><span class="ct-sub">${esc(typeRole(t, A.parts))}</span><span class="ct-n">${T(`${R.length}か所`, `${R.length} cut${R.length > 1 ? 's' : ''}`)}</span></span>${typeSVG(t, i, false)}</button>`; }).join('')
+      + `<button class="ghost-btn ct-open">${T('図面と寸法を見る', 'Drawings and dimensions')}</button>`;
+    cutBox.querySelectorAll('[data-cv]').forEach(b => b.addEventListener('click', () => setCutView(b.dataset.cv)));
+    cutBox.querySelectorAll('[data-ct]').forEach(b => b.addEventListener('click', () => { const i = +b.dataset.ct, on = state.cutView === 'cut' && state.cutType === i; setCutView('cut', on ? -1 : i); }));
+    cutBox.querySelector('.ct-open').addEventListener('click', openCutDlg);
+    if (!cutDlg.hidden) fillCutDlg();
+  }
+  // drawings with the size and place of every cut
+  const cutDlg = document.createElement('div'); cutDlg.className = 'cut-dlg'; cutDlg.hidden = true; cutDlg.setAttribute('role', 'dialog'); cutDlg.setAttribute('aria-modal', 'true'); document.body.appendChild(cutDlg);
+  let cutDlgFrom = null;
+  function fillCutDlg() {
+    const plan = curPlan(); if (!plan) return;
+    const X = h => Math.round(FH.halfX(metric, h, 0) * 10) / 10, [sw, sl, st] = metric.panel;
+    cutDlg.setAttribute('aria-label', T('新しく必要なパネルの図面', 'Drawings of the new panels'));
+    cutDlg.innerHTML = `<div class="cd-card"><button class="help-close" aria-label="${T('閉じる', 'Close')}">×</button><h3>${T('新しく必要なパネルの図面', 'Drawings of the new panels')}</h3>`
+      + `<p>${T(`標準のパネル（${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)}mm）から、ピンクの所を削り落とします。斜線の所は、厚さの半分（${fmtD(st / 2)}mm）だけを削ります。位置は、図の左上の角から測った長さです（mm）。`, `Cut the pink areas off a standard panel (${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)} mm). Hatched areas are cut to half the thickness only (${fmtD(st / 2)} mm). Positions are measured from the top left corner of the drawing (mm).`)}</p>`
+      + plan.types.map((t, i) => `<section class="cd-type"><h4>${typeBadge(i)}${T(`型${typeName(i)}`, `Type ${typeName(i)}`)}<span>${esc(typeRole(t, A.parts))}</span></h4><div class="cd-draw">${typeSVG(t, i, true)}</div><div class="cd-tab"><table><tr><th>${T('番号', 'No.')}</th><th>${T('横の位置', 'Across')}</th><th>${T('縦の位置', 'Down')}</th><th>${T('削る大きさ（横×縦）', 'Size (across × down)')}</th><th>${T('深さ', 'Depth')}</th></tr>`
+        + FH.trimRects(t.keep).map((r, n) => `<tr><td>${n + 1}</td><td>${X(r.v0)}–${X(r.v1)}</td><td>${X(r.u0)}–${X(r.u1)}</td><td>${fmtD(X(r.v1) - X(r.v0))}×${fmtD(X(r.u1) - X(r.u0))}</td><td>${r.w === 2 ? T(`全部（${fmtD(st)}）`, `through (${fmtD(st)})`) : r.w === 1 ? T(`図の手前側の半分（${fmtD(st / 2)}）`, `front half (${fmtD(st / 2)})`) : T(`図の裏側の半分（${fmtD(st / 2)}）`, `back half (${fmtD(st / 2)})`)}</td></tr>`).join('') + '</table></div></section>').join('') + '</div>';
+    cutDlg.querySelector('.help-close').addEventListener('click', closeCutDlg);
+  }
+  function openCutDlg() { cutDlgFrom = document.activeElement; cutDlg.hidden = false; fillCutDlg(); cutDlg.querySelector('.help-close').focus(); }
+  function closeCutDlg() { if (cutDlg.hidden) return; cutDlg.hidden = true; const b = cutBox.querySelector('.ct-open'); if (b && cutDlgFrom) b.focus(); cutDlgFrom = null; }
+  cutDlg.addEventListener('click', e => { if (e.target === cutDlg) closeCutDlg(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !cutDlg.hidden) { e.stopPropagation(); closeCutDlg(); } }, true);
+
   // colours: earthquake result (relative displacement at the joints) when there is one, else the static mechanism
   function paint() {
     if (!A) { if (stepArrow) stepArrow.visible = false; return; }
+    const NV = A.NV, NE = A.NE;
     const col = A.g.getAttribute('color').array, ecol = A.eg.getAttribute('color').array;
     const rel = state.showWeak && !state.levelOff ? quakeRel() : null, w = rel || !staticBox.open || state.levelOff ? null : weakSet();
-    const tmp = new THREE.Color(), tmpE = new THREE.Color();
+    const tmp = new THREE.Color(), tmpE = new THREE.Color(), plan = state.cutView === 'cut' && !(Q.t && Q.t.length) ? curPlan() : null;
     A.order.forEach((pi, n) => {
       tmp.copy(WOOD).multiplyScalar(BODY_TONES[A.bodies[pi] % BODY_TONES.length]); tmpE.copy(EDGE);
-      if (rel) { if (rel[pi] > 0.5) { relColor(rel[pi], tmp); if (rel[pi] > 10) tmpE.copy(EDGE_W); } }
+      if (plan) { const t = plan.typeOf[pi]; if (t >= 0 && (state.cutType < 0 || state.cutType === t)) tmp.copy(TYPE_COL[t % TYPE_COL.length]); else if (state.cutType >= 0) tmp.lerp(WHITE, 0.45); }
+      else if (rel) { if (rel[pi] > 0.5) { relColor(rel[pi], tmp); if (rel[pi] > 10) tmpE.copy(EDGE_W); } }
       else if (w && w[pi] > 0.35) { const t = Math.min(1, (w[pi] - 0.35) / 0.4); tmp.lerp(WEAK, (0.35 + 0.65 * t) * 0.6); tmpE.lerp(EDGE_W, t * 0.6); }
       for (let k = 0; k < NV; k++) { const o = 3 * (n * NV + k); col[o] = tmp.r; col[o + 1] = tmp.g; col[o + 2] = tmp.b; }
       for (let k = 0; k < NE; k++) { const o = 3 * (n * NE + k); ecol[o] = tmpE.r; ecol[o + 1] = tmpE.g; ecol[o + 2] = tmpE.b; }
@@ -904,6 +1018,7 @@
   // pose every panel from a frame: displacement of the centre of mass + rotation (physics z-up -> display y-up)
   function poseFrame(idx) {
     if (!A || !Q.com || !Q.f[idx]) return;
+    const NV = A.NV, NE = A.NE;
     const f = Q.f[idx], s = state.mag;
     const pos = A.g.getAttribute('position').array, epos = A.eg.getAttribute('position').array, nrm = A.g.getAttribute('normal').array;
     const cNorm = A.g.getAttribute('cutNormal').array, cOrig = A.g.getAttribute('cutOrigin').array;
@@ -1040,7 +1155,7 @@
         for (const [a, b, ax] of cm.pts) { if (ax !== 2) continue; if (a < 0) reach.add(b); else { if (!up.has(a)) up.set(a, new Set()); up.get(a).add(b); } }
         const st = [...reach]; while (st.length) { const a = st.pop(); for (const b of (up.get(a) || [])) if (!reach.has(b)) { reach.add(b); st.push(b); } }
         const list = parts.map((_, i) => i).filter(i => !reach.has(i));
-        let vol = 0; parts.forEach(p => { const o = FH.partOff(p); for (const c of FH.partCells(p)) { let v = 1; for (let k = 0; k < 3; k++) v *= (FH.realX(m, c[k] + 1, o[k]) - FH.realX(m, c[k], o[k])) / 1000; vol += v; } });
+        let vol = 0; parts.forEach((p, pi) => { for (const [lo, hi] of FH.partBoxes(parts, pi, m)) { let v = 1; for (let k = 0; k < 3; k++) v *= (hi[k] - lo[k]) / 1000; vol += v; } });
         hangCache.set(key, { list, mass: vol * rho });
         if (current && current.parts === parts && panelKey() === pk) updateUI();
       } catch (e) { /* leave blank */ }
@@ -1152,7 +1267,7 @@
         const other = n - tot[0] - tot[1] - tot[2];
         if (rows.size > 1) h += `<span class="br">${T('合計', 'Total')}</span>` + tot.map(v => `<span class="bc bt">${v}</span>`).join('');
         if (other > 0) h += `<span class="br" style="grid-column:1 / -1">${T(`ほかに、まとめて組む部分 ${other}枚`, `plus ${other} panels that go in together`)}</span>`;
-        if (nShared) h += `<span class="bnote" style="grid-column:1 / -1"><i></i>${T(`天井の色付きの${nShared}枚は、下の層の天井と上の層の床を兼ねる1枚です（合計では床として1回だけ数えます）。3Dのピンクは、実際に組んだときにパネルが重なる所です。`, `The ${nShared} highlighted ceiling panels are each both the ceiling below and the floor above (counted once, as floors). Pink in 3D marks where panels overlap once built.`)}</span>`;
+        if (nShared) h += `<span class="bnote" style="grid-column:1 / -1"><i></i>${T(`天井の色付きの${nShared}枚は、下の層の天井と上の層の床を兼ねる1枚です（合計では床として1回だけ数えます）。3Dのピンクは、パネルが重なるため両方を半分ずつ削る所です。`, `The ${nShared} highlighted ceiling panels are each both the ceiling below and the floor above (counted once, as floors). Pink in 3D marks where panels overlap and are both trimmed by half.`)}</span>`;
       } else h = `<span class="br" style="grid-column:1 / -1">${T(`パネル ${n}枚`, `${n} panels`)}</span>`;
       br.innerHTML = h;
       // steps, grouped by tier
@@ -1161,7 +1276,7 @@
         const st = dd && dd.inf.role != null && !dd.inf.core ? (dd.inf.storey || 1) : null;
         if (st != null && st !== lastSt && rows.size > 1) { const g = document.createElement('li'); g.className = 'grp'; g.textContent = T(`${st}層目`, `Tier ${st}`); ol.appendChild(g); lastSt = st; }
         const li = document.createElement('li'); li.dataset.k = i + 1; if (isShared(i)) li.classList.add('sh');
-        const lab = dd ? (dd.role || (dd.inf.core ? T('まとめて組む部分', 'Interlocked group') : T('パネル', 'Panel'))) + ' · ' + dd.how.split('：')[0].split(':')[0] : T('パネル', 'Panel');
+        const lab = dd ? (dd.role || (dd.inf.core ? T('まとめて組む部分', 'Interlocked group') : T('パネル', 'Panel'))) + ' · ' + dd.how.split('。')[0].split('. ')[0].split('：')[0].split(':')[0] : T('パネル', 'Panel');
         li.innerHTML = `<span class="sn">${i + 1}</span><span class="sl">${esc(lab)}</span><span class="sw${dd && dd.warn.length ? '' : ' no'}"></span>`;
         if (dd && dd.warn.length) li.title = dd.warn.join(' · ');
         li.addEventListener('click', () => goStep(i + 1));
@@ -1187,7 +1302,7 @@
     $('asmPrevBtn').disabled = k <= 0; $('asmNextBtn').disabled = k >= n;
   }
   function updateUI() {
-    updatePhoneUI();
+    updatePhoneUI(); renderCuts();
     const p = provider(); if (staticBox.open && p && p.ensure && current && current.parts) p.ensure();
     const hasParts = !!(current && current.parts && current.parts.length);
     renderChips(); renderGradeTable();
@@ -1584,12 +1699,13 @@
   // object. Layers by role (floor / wall / roof) and, when a shaking result is shown, an entity colour by joint slip.
   function exportDXF() {
     if (!A || !A.basePos || !current || !current.parts) return;
-    const pos = A.basePos, parts = A.parts, out = [];
+    const pos = A.basePos, parts = A.parts, out = [], NV = A.NV, plan = FH.cutPlan(parts);
     const g = (c, v) => { out.push(String(c), String(v)); };
     const zFloor = Math.min(...parts.map(p => p[8]));
     const roleOf = p => { const u = p.slice(0, 3), v = p.slice(3, 6), nz = u[0] * v[1] - u[1] * v[0]; return !nz ? 'WALL' : p[8] === zFloor ? 'FLOOR' : 'ROOF'; };
     const WOOD = 31;      // ACI 31 (255,191,127): the closest DXF colour to the panels' wood tone; all panels plain wood, no result colours
-    const LAYERS = [['FH_FLOOR', WOOD], ['FH_WALL', WOOD], ['FH_ROOF', WOOD]];
+    const layerOf = pi => 'FH_' + roleOf(parts[pi]) + (plan && plan.typeOf[pi] >= 0 ? '_' + typeName(plan.typeOf[pi]) : '');   // trimmed panels: one layer per type (FH_WALL_A ...)
+    const LAYERS = [...new Set(['FH_FLOOR', 'FH_WALL', 'FH_ROOF', ...parts.map((_, i) => layerOf(i))])].map(l => [l, WOOD]);
     const f = v => (Math.round(v * 1000) / 1000).toString();
     g(999, 'FitHouse panels - units: millimetres, scale 1:1, Z up. One POLYLINE polyface mesh per panel, wood colour (ACI 31) by layer.');
     g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(9, '$MEASUREMENT'); g(70, 1); g(0, 'ENDSEC');
@@ -1600,7 +1716,7 @@
     g(0, 'ENDTAB'); g(0, 'ENDSEC');
     g(0, 'SECTION'); g(2, 'ENTITIES');
     A.order.forEach((pi, n) => {
-      const p = parts[pi], layer = 'FH_' + roleOf(p);
+      const layer = layerOf(pi);
       const vid = new Map(), verts = [], tris = [];
       for (let k = 0; k < NV; k++) {
         const i = 3 * (n * NV + k), x = pos[i] * 1000, y = -pos[i + 2] * 1000, z = pos[i + 1] * 1000;
@@ -1902,9 +2018,9 @@
     if (!nb) { createStatus.textContent = T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.'); return; }
     if (custom.tiled) {
       const nO = A && A.overlapCells ? A.overlapCells.length : 0, nSh = (shownParts() || []).filter(p => p[13] === 1).length;
-      const sh = nSh ? (nO ? T(`ピンクは、実際に組んだときにパネルが重なる所（${nO}か所、${state.panel.t}mm角）です。階の境目では、上の階の壁の下端が、下の階の天井と上の階の床を兼ねるパネル（${nSh}枚）や下の階の壁の上端と同じ場所に入ります。組むときは、重なる所で上の階の壁の下端を切り欠きます（地震の計算もそう仮定しています。床と天井を2枚重ねにはしていません）。`, `Pink marks where panels overlap once built (${nO} spots, ${state.panel.t} mm cubes). At each storey level the bottom edge of an upper wall takes the same place as the panel that is both the ceiling below and the floor above (${nSh} panels) or the top edge of a lower wall. To build it, the upper wall is notched there (the earthquake simulation assumes so too; no second floor layer is stacked).`)
-        : T(`下の階の天井と上の階の床は、同じパネル（${nSh}枚）を兼ねています（2枚重ねにはしていません）。`, `The ceiling below and the floor above are the same panels (${nSh}); no second layer is stacked.`)) : '';
-      createStatus.textContent = sh + (nO && !sh ? T(`重なり ${nO} か所（光っている所）：ここではパネルの角（${state.panel.t}mm角）が2枚で重なります。実際に組むには、どちらか一方の角を切り欠く必要があります。`, `${nO} overlap${nO > 1 ? 's' : ''} (glowing): two panel corners (${state.panel.t} mm cubes) occupy the same place there. To build it, one of the two corners must be cut away.`) : '');
+      const plan = nO ? curPlan() : null, nT = plan ? plan.types.length : 0, nP = plan ? plan.types.reduce((a, t) => a + t.parts.length, 0) : 0;
+      createStatus.textContent = (nO ? T(`ピンクは、実際に組んだときにパネルが重なる所（${nO}か所、${state.panel.t}mm角）です。垂直の面で切り分け、重なる2枚を半分ずつ削って組みます。新しく必要なパネルは${nT}種類（${nP}枚）で、形と寸法は右の「新しく必要なパネル」に出ています。`, `Pink marks where panels overlap once built (${nO} spot${nO > 1 ? 's' : ''}, ${state.panel.t} mm cubes). The overlap is divided by an upright plane, and both panels are trimmed by half. That needs ${nT} new panel type${nT > 1 ? 's' : ''} (${nP} panels); see “New panels needed” on the right.`) : '')
+        + (nSh ? T(`${nO ? ' ' : ''}下の階の天井と上の階の床は、同じパネル（${nSh}枚）を兼ねています（2枚重ねにはしていません）。`, `${nO ? ' ' : ''}The ceiling below and the floor above are the same panels (${nSh}); no second layer is stacked.`) : '');
       return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
     const st = custom.bodies.filter(b => b.cubes.size).map(b => bodyStatus(b));
@@ -1951,7 +2067,7 @@
   }
   function takeOutPanel(hit) {
     if (!A || !A.order || hit.faceIndex == null) return;
-    const n = Math.floor(hit.faceIndex * 3 / NV), pi = A.order[n], part = pi != null ? A.parts[pi] : null;
+    const n = Math.floor(hit.faceIndex * 3 / A.NV), pi = A.order[n], part = pi != null ? A.parts[pi] : null;
     if (!part) return;
     const shown = shownParts(); if (shown.length <= 1) return;
     const zLow = ps => Math.min(...ps.map(q => Math.min(...FH.partCells(q).map(c => c[2]))));
@@ -2151,6 +2267,36 @@
     timeout: '割り付けの計算が時間内に終わりませんでした。形を小さくするか、もう一度試してください。',
     error: '割り付けの計算でエラーが起きました。',
   };
+  // Layouts with overlaps: among the equally strong layouts, the one that needs the fewest new panel types, provided the
+  // finished shell sags no more under its own weight than with the first layout. null = the form was changed meanwhile.
+  const fewCache = new Map();
+  async function fewestTypesFor(b, sp, partsPer, stamp) {
+    if (!FH.cutPlan(joinBase(b, sp, partsPer))) return partsPer;
+    const key = custom.floors + '|' + cubesKey(b) + '|' + panelKey(); if (fewCache.has(key)) return fewCache.get(key);
+    refreshCreateStatus(T('パネルが重なる所があります。新しいパネルの種類がいちばん少なくなる並べ方と削り方を探しています…', 'Some panels overlap. Searching for the layout and cuts that need the fewest new panel types…'));
+    const pools = []; let pick = partsPer;
+    try {
+      const cubes = [...b.cubes].map(s => s.split(',').map(Number)), relaxed = sp.units.map(u => { const c = checkCache.get(u.key); return !!(c && c.status === 'overlap'); });
+      const r = await tilePool.call({ type: 'fewest', cubes, floors: custom.floors, partsPer, relaxed, budget: PHONE ? 3000 : 4500 });
+      if (stamp !== bodiesStamp()) return null;
+      // a layout that can be put together panel by panel comes first; one that cannot is used only when none can
+      const buildable = r.cands.map(c => FHO.constructionOrder(joinBase(b, sp, c.partsPer), metric).complete);
+      const some = buildable.some(x => x), cands = r.cands.filter((c, i) => i === 0 || buildable[i] || !some).slice(0, PHONE ? 3 : 5), base0 = buildable[0] || !some;
+      if (cands.length > 1) {
+        refreshCreateStatus(T(`候補の並べ方（${cands.length}通り）が、自重で同じくらい安定するかを確かめています…`, `Checking that the ${cands.length} candidate layouts are equally stable under self-weight…`));
+        const nW = Math.min(cands.length, PHONE ? 2 : Math.max(2, Math.min(5, (navigator.hardwareConcurrency || 4) - 1)));
+        for (let i = 0; i < nW; i++) pools.push(makeWorkerPool());
+        const sag = new Array(cands.length).fill(Infinity); let next = 0;
+        await Promise.all(pools.map(async pool => { while (next < cands.length) { const i = next++; const q = await pool.call({ type: 'settle', parts: joinBase(b, sp, cands[i].partsPer), panel: [state.panel.a, state.panel.t] }); sag[i] = q.mm; } }));
+        if (stamp !== bodiesStamp()) return null;
+        const lim = Math.max(5, sag[0] * 1.1), best = cands.map((c, i) => i).filter(i => i === 0 || sag[i] <= lim).sort((x, y) => (base0 ? 0 : (x === 0) - (y === 0)) || cands[x].n - cands[y].n || cands[x].cost - cands[y].cost)[0];
+        pick = cands[best].partsPer;
+      }
+      fewCache.set(key, pick);
+    } catch (e) { console.warn('fewest types', e); if (stamp !== bodiesStamp()) return null; }
+    finally { pools.forEach(p => p.cancel()); }
+    return pick;
+  }
   const optCache = new Map();   // cubes key -> structurally optimised layout
   let tileBusy = false;
   const bodiesStamp = () => custom.floors + '#' + JSON.stringify(custom.bodies.map(b => [...b.cubes].sort()));
@@ -2195,7 +2341,8 @@
           if (!r.ok) { fail(r.reason); return; }
           partsPer.push(r.parts);
         }
-        b.base = joinBase(b, sp, partsPer); b.baseKey = custom.floors + '|' + cubesKey(b); b.optimized = allOpt; b.kinds = kinds;
+        const chosen = await fewestTypesFor(b, sp, partsPer, stamp); if (!chosen) return;
+        b.base = joinBase(b, sp, chosen); b.baseKey = custom.floors + '|' + cubesKey(b); b.optimized = allOpt; b.kinds = kinds;
       }
       const res = FH.resolveOffsets(bodies.map(b => ({ parts: b.base, off: b.off })), bodies.map(b => b.locked));
       if (!res.ok) { refreshCreateStatus(T('塊どうしが重なってしまい、ずらしても解消できませんでした。塊の位置を少し離してください。', 'The shells overlap and shifting them did not fix it. Move them a little further apart.')); return; }
@@ -2381,7 +2528,7 @@
     requestAnimationFrame(animate);
     tickQuake(performance.now());
     if (A && A.ovl) {   // overlap markers pulse; hidden while panels move in the earthquake playback
-      const now = performance.now(); A.ovl.visible = !(Q.t && Q.t.length) && state.buildStep >= A.parts.length;
+      const now = performance.now(); A.ovl.visible = state.cutView === 'pink' && !(Q.t && Q.t.length) && state.buildStep >= A.parts.length;
       A.ovlFill.opacity = 0.72 + 0.25 * (0.5 + 0.5 * Math.sin(now / 320));   // gentle glow
     }
     updateCamera(); renderer.render(scene, camera);
@@ -2643,7 +2790,7 @@
       <li>視点の操作はCADソフト（Rhino）と同じです。<b>マウス：</b>右ボタンでドラッグすると視点が回ります（地面の下に回り込んで見上げることもできます）。Shift＋右ドラッグで平行に移動します。ホイールを回す、またはホイールを押しながらドラッグすると拡大・縮小します（Ctrl＋右ドラッグでも同じです）。<b>トラックパッド：</b>2本指で上下になぞるかピンチで拡大・縮小、2本指で左右になぞると回転、Shift＋2本指で移動します。クリックしたままなぞると自由に回せます。左ドラッグでも回せます。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
-      <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。</li>
+      <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。重なる所は、垂直の面で切り分け（上下には分けません）、2枚とも半分ずつ削って組みます。割り付けるときに、新しいパネルの種類がいちばん少なくなり、自重でのずれも増えない並べ方と削り方を選びます。右の「新しく必要なパネル」に、型ごとの枚数・削る場所・寸法を表示します。</li>
       <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「シミュレーション再生」で計算できます（「戻る」で1枚ずつ戻せます。保存すると外した状態も記録されます）。</li>
       <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれ、色はすべて木の色です。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「シミュレーション再生」で地震の揺れを試せます。</li></ul>`,
@@ -2652,7 +2799,7 @@
       <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
       <li><b style="color:#d9a400">黄</b>：1つの殻として組めますが、どの並べ方でも、パネルの角（厚み分の立方体）が2枚で重なる所が残ります。重なりが最も少ない並べ方を探し、割り付けると重なる所だけを光らせて表示します。</li>
       <li>灰色：確認中、または時間内に判定できなかった形です。</li>
-      <li><b style="color:#e0369f">ピンク</b>：実際に組んだときに、2枚のパネルが同じ場所に入る所（パネルの厚みの角）です。組むときは、どちらか一方を切り欠きます。「2階建」「3階建」では、階の境目で上の階の壁の下端が重なる所に出ます。ブロックの段階では、組めるかどうかの確認が終わると表示されます。</li></ul>
+      <li><b style="color:#e0369f">ピンク</b>：実際に組んだときに、2枚のパネルが同じ場所に入る所（パネルの厚みの角）です。組むときは、垂直の面で切り分けて、2枚とも半分ずつ削ります。右の「削った形」を押すと、削ったあとの形を型ごとに色分けして見られます。「2階建」「3階建」では、階の境目で上の階の壁の下端が重なる所に出ます。ブロックの段階では、組めるかどうかの確認が終わると表示されます。</li></ul>
       <p>判定は、考えられるパネルの並べ方をすべて調べています（数理最適化による全探索）。角のほぞはすべて同じ向きに出るため、たとえば平らな台の両端に、向きの違う塔を立てると、隙間なくは閉じられなくなります。</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(f.name)}</h3><p>${esc(f.desc)}</p>` : '<p>この形には説明がありません。</p>'; },
     model: () => `<h3>地震の計算の方法と根拠</h3>
@@ -2732,7 +2879,7 @@
       <li>The view works as in CAD software (Rhino). <b>Mouse:</b> right-drag orbits (you can also go below the ground and look up); Shift+right-drag pans; turning the wheel or dragging with it pressed zooms, and so does Ctrl+right-drag. <b>Trackpad:</b> pinch or a two-finger up/down swipe zooms, a sideways two-finger swipe orbits, Shift+two-finger swipe pans; click and drag to orbit freely. Left-drag also orbits.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
-      <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey).</li>
+      <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey). The overlap is divided by an upright plane, and both panels are trimmed by half. The layout and the cuts are chosen so that the fewest new panel types are needed without more sag under self-weight; “New panels needed” on the right lists each type with its number, cuts and dimensions.</li>
       <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Undo” puts them back one by one; saving keeps the panels taken out).</li>
       <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, all in a wood colour.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use “Play simulation” on the right to test the form in an earthquake.</li></ul>`,
@@ -2741,7 +2888,7 @@
       <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
       <li><b style="color:#d9a400">Yellow</b>: it closes as one shell, but in every layout some panel corners (a cube one thickness wide) end up shared by two panels. The layout with the fewest overlaps is used, and after “Lay out panels” only the overlapping spots glow.</li>
       <li>Grey: still checking, or the check ran out of time.</li>
-      <li><b style="color:#e0369f">Pink</b>: where two panels take the same place once built (a cube one thickness wide); one of them is cut away there. With “2 storeys” or “3 storeys” these are where the bottom edges of the upper walls meet the storey level. On the blocks they appear once the layout check has finished.</li></ul>
+      <li><b style="color:#e0369f">Pink</b>: where two panels take the same place once built (a cube one thickness wide); an upright plane divides the overlap and both are trimmed by half. “Trimmed” on the right shows the panels as cut, coloured by type. With “2 storeys” or “3 storeys” these are where the bottom edges of the upper walls meet the storey level. On the blocks they appear once the layout check has finished.</li></ul>
       <p>The check searches every possible layout of the panels (exhaustive search by mathematical optimisation). The finger joints at the corners all lean the same way, so, for example, towers at opposite ends of a flat base cannot both be closed exactly.</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(formName(f))}</h3><p>${esc(formDesc(f))}</p>` : '<p>No description for this form.</p>'; },
     model: () => `<h3>How the earthquake test works</h3>

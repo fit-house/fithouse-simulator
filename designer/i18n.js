@@ -61,6 +61,7 @@
     '新しくつくる': 'Start over',
     '3D構造ビュー': '3D structure view',
     'FitHouse 木製パネルの3D構造モデル': '3D model of the FitHouse timber panels',
+    '木製パネルの3Dモデル': '3D model of the timber panels',
     'この形の説明': 'About this form',
     'ドラッグで回転 · スクロールで拡大': 'Drag to orbit · scroll to zoom',
     'ドラッグで回転 · Shift＋ドラッグで移動 · スクロールで拡大': 'Drag to orbit · Shift+drag to pan · scroll to zoom',
@@ -174,7 +175,7 @@
       } else t.el.setAttribute(t.a, v);
     }
     document.documentElement.lang = lang;
-    document.title = document.documentElement.classList.contains('design') ? (lang === 'en' ? 'FitHouse Module Designer' : 'FitHouse モジュール設計') : lang === 'en' ? 'FitHouse Structural Simulator' : 'FitHouse 構造シミュレーター';
+    document.title = document.documentElement.classList.contains('design') ? 'F.I.T' : lang === 'en' ? 'FitHouse Structural Simulator' : 'FitHouse 構造シミュレーター';
   }
   window.FH_I18N = { apply, EN };
 })();

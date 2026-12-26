@@ -11,7 +11,8 @@
   }
   const T = (ja, en) => LANG === 'en' ? en : ja;
   const DESIGN = document.documentElement.classList.contains('design');   // design edition: forms, panel layout and assembly only (no earthquake simulation)
-  if (DESIGN) { const bs = document.querySelector('.brand-sub'); if (bs) bs.textContent = 'モジュール設計'; }
+  if (DESIGN) { const bs = document.querySelector('.brand-sub'); if (bs) bs.remove(); ['.brand-mark', '.brand-sep'].forEach(q => { const e = document.querySelector(q); if (e) e.remove(); }); const bn = document.querySelector('.brand-name'); if (bn) bn.textContent = 'F.I.T'; }
+  const TOUCH = document.documentElement.classList.contains('touch');     // design edition on a touch screen
   D.dynPrecomputed = D.dynPrecomputed || ['760_120'];
   const $ = id => document.getElementById(id);
   window.FH_ANALYSIS = window.FH_ANALYSIS || {};
@@ -405,10 +406,12 @@
     const step = state.panel.a / 1000, n = Math.max(10, Math.ceil(extentM / step) + 6);
     gridHelper = new THREE.GridHelper(n * step, n, 0xbab4c4, 0xd8d3e0); gridHelper.position.y = 0.002; scene.add(gridHelper);
   }
+  let fitK = 1;      // design edition: how much further back the camera stands because the view is narrow
+  const fitFor = asp => DESIGN ? Math.max(1, 1.15 / Math.max(0.3, asp)) : 1;
   function frame(dimsM) {
-    const L = Math.max(dimsM[0], dimsM[1], dimsM[2], 1.9);
-    orbit = { theta: 0.72, phi: 1.05, radius: L * 2.7 + 2, targetY: Math.max(0.9, dimsM[1] * 0.4) };
-    orbitHome = Object.assign({}, orbit); radiusRange = [L * 0.6, L * 6 + 8];
+    const L = Math.max(dimsM[0], dimsM[1], dimsM[2], 1.9); fitK = fitFor(camera.aspect);
+    orbit = { theta: 0.72, phi: 1.05, radius: (L * 2.7 + 2) * fitK, targetY: Math.max(0.9, dimsM[1] * 0.4) };
+    orbitHome = Object.assign({}, orbit); radiusRange = [L * 0.6, (L * 6 + 8) * Math.max(1, fitK)];
     const s = L * 0.9 + 1;
     Object.assign(dirLight.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 0.5, far: L * 6 + 20 });
     dirLight.position.set(L * 0.9 + 3, L * 1.6 + 5, L * 1.1 + 3); dirLight.shadow.camera.updateProjectionMatrix();
@@ -578,7 +581,7 @@
     return [c[0] ? T(`壁 ${c[0]}枚`, `${c[0]} wall`) : '', c[1] ? T(`床・天井 ${c[1]}枚`, `${c[1]} floor/ceiling`) : ''].filter(Boolean).join(T('・', ', '));
   };
   const cutBox = document.createElement('div'); cutBox.className = 'cut-box'; cutBox.hidden = true;
-  { const host = DESIGN ? $('asmBreakBox') : $('anaBox'); host.parentNode.insertBefore(cutBox, host); }
+  if (DESIGN) document.querySelector('.stage-left').appendChild(cutBox); else $('anaBox').parentNode.insertBefore(cutBox, $('anaBox'));
   let cutSig = null;
   function setCutView(v, type) { state.cutView = v; state.cutType = type == null ? -1 : type; renderCuts(); paint(); }
   function renderCuts() {
@@ -587,6 +590,16 @@
     const sig = partsSig(A.parts) + '|' + panelKey() + '|' + LANG + '|' + state.cutView + '|' + state.cutType;
     if (sig === cutSig) return; cutSig = sig;
     const n = A.parts.length, nt = plan.types.reduce((s, t) => s + t.parts.length, 0);
+    if (DESIGN) {
+      const only = state.cutView === 'cut' && state.cutType >= 0 ? typeBadge(state.cutType) : '';
+      cutBox.innerHTML = `<button class="tool-pill ct-open">${T('新しいパネル', 'New panels')} <b>${T(`${plan.types.length}種類・${nt}枚`, `${plan.types.length} type${plan.types.length > 1 ? 's' : ''}, ${nt}`)}</b>${only}</button>`
+        + `<div class="seg-tray ct-seg" role="group"><button class="seg-btn${state.cutView === 'pink' ? ' active' : ''}" data-cv="pink" aria-pressed="${state.cutView === 'pink'}">${T('重なる所', 'Overlaps')}</button><button class="seg-btn${state.cutView === 'cut' ? ' active' : ''}" data-cv="cut" aria-pressed="${state.cutView === 'cut'}">${T('削った形', 'Trimmed')}</button></div>`;
+      cutBox.querySelectorAll('[data-cv]').forEach(b => b.addEventListener('click', () => setCutView(b.dataset.cv)));
+      cutBox.querySelector('.ct-open').addEventListener('click', openCutDlg);
+      if (!cutDlg.hidden) fillCutDlg();
+      if (DOCK.matches) requestAnimationFrame(keepInView);       // the bar takes room over the form
+      return;
+    }
     cutBox.innerHTML = `<div class="ct-head"><span class="field-label">${T('新しく必要なパネル', 'New panels needed')}</span><b>${T(`${plan.types.length}種類・${nt}枚`, `${plan.types.length} type${plan.types.length > 1 ? 's' : ''}, ${nt} panels`)}</b></div>`
       + `<p class="ct-lead">${T(`重なる所は、垂直の面で切り分け、重なる2枚を半分ずつ削って組みます。残りの${n - nt}枚は標準のパネルのままです。`, `Where two panels overlap, the overlap is divided by an upright plane and both are trimmed by half. The other ${n - nt} panels stay standard.`)}</p>`
       + `<div class="seg-tray ct-seg" role="group"><button class="seg-btn${state.cutView === 'pink' ? ' active' : ''}" data-cv="pink" aria-pressed="${state.cutView === 'pink'}">${T('重なる所', 'Overlaps')}</button><button class="seg-btn${state.cutView === 'cut' ? ' active' : ''}" data-cv="cut" aria-pressed="${state.cutView === 'cut'}">${T('削った形', 'Trimmed')}</button></div>`
@@ -607,9 +620,10 @@
     cutDlg.setAttribute('aria-label', T('新しく必要なパネルの図面', 'Drawings of the new panels'));
     cutDlg.innerHTML = `<div class="cd-card"><button class="help-close" aria-label="${T('閉じる', 'Close')}">×</button><h3>${T('新しく必要なパネルの図面', 'Drawings of the new panels')}</h3>`
       + `<p>${T(`標準のパネル（${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)}mm）から、ピンクの所を削り落とします。斜線の所は、厚さの半分（${fmtD(st / 2)}mm）だけを削ります。位置は、図の左上の角から測った長さです（mm）。`, `Cut the pink areas off a standard panel (${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)} mm). Hatched areas are cut to half the thickness only (${fmtD(st / 2)} mm). Positions are measured from the top left corner of the drawing (mm).`)}</p>`
-      + plan.types.map((t, i) => `<section class="cd-type"><h4>${typeBadge(i)}${T(`型${typeName(i)}`, `Type ${typeName(i)}`)}<span>${esc(typeRole(t, A.parts))}</span></h4><div class="cd-draw">${typeSVG(t, i, true)}</div><div class="cd-tab"><table><tr><th>${T('番号', 'No.')}</th><th>${T('横の位置', 'Across')}</th><th>${T('縦の位置', 'Down')}</th><th>${T('削る大きさ（横×縦）', 'Size (across × down)')}</th><th>${T('深さ', 'Depth')}</th></tr>`
+      + plan.types.map((t, i) => `<section class="cd-type"><h4>${typeBadge(i)}${T(`型${typeName(i)}`, `Type ${typeName(i)}`)}<span>${esc(typeRole(t, A.parts))}</span>${DESIGN ? `<button class="tool-pill cd-show" data-show="${i}">${T('3Dで見る', 'Show in 3D')}</button>` : ''}</h4><div class="cd-draw">${typeSVG(t, i, true)}</div><div class="cd-tab"><table><tr><th>${T('番号', 'No.')}</th><th>${T('横の位置', 'Across')}</th><th>${T('縦の位置', 'Down')}</th><th>${T('削る大きさ（横×縦）', 'Size (across × down)')}</th><th>${T('深さ', 'Depth')}</th></tr>`
         + FH.trimRects(t.keep).map((r, n) => `<tr><td>${n + 1}</td><td>${X(r.v0)}–${X(r.v1)}</td><td>${X(r.u0)}–${X(r.u1)}</td><td>${fmtD(X(r.v1) - X(r.v0))}×${fmtD(X(r.u1) - X(r.u0))}</td><td>${r.w === 2 ? T(`全部（${fmtD(st)}）`, `through (${fmtD(st)})`) : r.w === 1 ? T(`図の手前側の半分（${fmtD(st / 2)}）`, `front half (${fmtD(st / 2)})`) : T(`図の裏側の半分（${fmtD(st / 2)}）`, `back half (${fmtD(st / 2)})`)}</td></tr>`).join('') + '</table></div></section>').join('') + '</div>';
     cutDlg.querySelector('.help-close').addEventListener('click', closeCutDlg);
+    cutDlg.querySelectorAll('[data-show]').forEach(b => b.addEventListener('click', () => { closeCutDlg(); setCutView('cut', +b.dataset.show); }));
   }
   function openCutDlg() { cutDlgFrom = document.activeElement; cutDlg.hidden = false; fillCutDlg(); cutDlg.querySelector('.help-close').focus(); }
   function closeCutDlg() { if (cutDlg.hidden) return; cutDlg.hidden = true; const b = cutBox.querySelector('.ct-open'); if (b && cutDlgFrom) b.focus(); cutDlgFrom = null; }
@@ -766,7 +780,7 @@
   const anaTable = parts => parts ? anaTables.get(anaKeyOf(parts)) || null : null;
   const anaBox = $('anaBox'), anaBtn = $('anaBtn'), anaBtnText = $('anaBtnText'), anaProg = $('anaProg'), anaBarFill = $('anaBarFill'), anaPct = $('anaPct'), anaEta = $('anaEta'), anaNote = noteBox($('anaNote'));
   let ana = null, anaErr = null;
-  const PHONE = document.documentElement.classList.contains('phone');   // phone, landscape: quick analysis only, at most 3 workers
+  const PHONE = document.documentElement.classList.contains('phone') || document.documentElement.classList.contains('small');   // phone, landscape: quick analysis only, at most 3 workers
   const anaWorkers = () => Math.max(1, Math.min(PHONE ? 3 : 8, (navigator.hardwareConcurrency || 4) - 1));
   const presetStatic = () => !!(current && current.sel && state.mode === 'gallery' && presetKey(current.sel) && D.precomputed.includes(panelKey()));
   const staticReady = () => !!(current && current.parts && (presetStatic() || anaTable(current.parts)));
@@ -1139,7 +1153,8 @@
   // ------------------------------------------------------------------ UI update
   function updateSliderFill(el, color) {
     const min = parseFloat(el.min), max = parseFloat(el.max), val = parseFloat(el.value), pct = ((val - min) / (max - min)) * 100;
-    el.style.background = `linear-gradient(to right, ${color} 0%, ${color} ${pct}%, #eeeeee ${pct}%, #eeeeee 100%)`;
+    const track = `linear-gradient(to right, ${color} 0%, ${color} ${pct}%, #eeeeee ${pct}%, #eeeeee 100%)`;
+    el.style.background = track; if (DESIGN) el.style.setProperty('--track', track);
   }
   const fmtMM = x => x == null || isNaN(x) ? '—' : x < 1 ? `${x.toFixed(1)}<span>mm</span>` : x < 1000 ? `${Math.round(x)}<span>mm</span>` : `${(x / 1000).toFixed(2)}<span>m</span>`;
   const hangCache = new Map();
@@ -1203,104 +1218,9 @@
     if (state.buildStep > n) state.buildStep = n;
     buildOrderSlider.value = state.buildStep; buildCountText.textContent = `${state.buildStep} / ${n}`;
     updateSliderFill(buildOrderSlider, '#171717');
-    paint(); renderAsm();
+    paint();
   }
   // ---- design edition: panel layout breakdown and the assembly steps (right panel)
-  let asmSig = null, asmFollow = false;   // asmFollow: keep the current step in view (Back / Next / playing), not when it was clicked in the list
-  function goStep(k) {
-    const n = current && current.parts ? current.parts.length : 0; if (!n) return;
-    stopBuildPlay(); stopQuake(); state.buildStep = Math.max(0, Math.min(n, k)); updateBuildStepUI();
-  }
-  function renderAsm() {
-    if (!DESIGN) return;
-    const hasParts = !!(current && current.parts && current.parts.length && A && A.orderInfo), n = hasParts ? current.parts.length : 0, k = state.buildStep;
-    $('asmTitle').textContent = T('割り付けと組み立て', 'Panel layout and assembly');
-    $('asmCountLbl').textContent = T('パネルの枚数', 'Panels');
-    $('asmDimLbl').textContent = T('外形寸法（幅×奥行×高さ）', 'Overall size (W×D×H)');
-    $('asmPanelLbl').textContent = T('パネルの寸法', 'Panel size');
-    $('asmMassLbl').textContent = T('重さ', 'Weight'); $('asmMassLbl').title = T('OSB＋EPS（断熱材）パネルとしての重さ', 'as OSB + EPS (insulation) panels');
-    $('asmBreakLbl').textContent = T('割り付けの内訳', 'Layout breakdown');
-    $('asmStepsLbl').textContent = T('組み立て手順', 'Assembly steps');
-    $('asmPrevText').textContent = T('前へ', 'Back'); $('asmNextText').textContent = T('次へ', 'Next');
-    const badge = $('asmBadge'), pp = metric.panel;
-    $('asmPanelSize').innerHTML = `${fmtD(pp[0])}×${fmtD(pp[1])}×${fmtD(pp[2])}<span>mm</span>`; $('asmPanelSize').style.fontSize = '14px';
-    if (!hasParts) {
-      badge.textContent = '—'; badge.style.background = '#999999';
-      $('asmCount').innerHTML = '—'; $('asmDim').innerHTML = '—'; $('asmMass').innerHTML = '—';
-      $('asmBreak').innerHTML = ''; $('asmNow').innerHTML = ''; $('asmSteps').innerHTML = ''; if (asmSig !== null) $('asmScroll').scrollTop = 0; asmSig = null;
-      $('asmBreakBox').hidden = true; $('asmStepsBox').hidden = true;
-      $('asmNote').textContent = state.mode === 'create' ? T('ブロックを積んで形をつくり、左の「パネルを割り付ける」を押すと、パネルの並べ方と組み立て手順をここに表示します。', 'Stack blocks to make a form, then press “Lay out panels” on the left to see the panel layout and the assembly steps here.') : T('左の一覧から形を選んでください。', 'Choose a form from the list on the left.');
-      $('asmPrevBtn').disabled = true; $('asmNextBtn').disabled = true;
-      return;
-    }
-    // summary
-    badge.textContent = current.complete ? T('順に組める', 'Buildable') : current.core ? T('一部まとめて', 'Partly together') : T('工夫が必要', 'Needs care');
-    badge.title = current.complete ? T('1枚ずつ順に組めます', 'Every panel goes in one at a time') : current.core ? T(`${current.core}枚は互いにかみ合うため、まとめて同時に組みます`, `${current.core} panels interlock and go in together`) : T(`順に組めるのは${current.removable}/${n}枚までです`, `${current.removable} of ${n} panels go in by straight moves`);
-    badge.style.background = current.complete ? 'var(--status-safe)' : 'var(--status-warn)';
-    $('asmCount').innerHTML = `${n}<span>${T('枚', 'panels')}</span>`;
-    const d = current.dimsMM; $('asmDim').innerHTML = `${fmtM(d[0])}×${fmtM(d[1])}×${fmtM(d[2])}<span>m</span>`; $('asmDim').style.fontSize = '15px';
-    const hc = hangCount(); $('asmMass').innerHTML = hc ? `${(hc.mass / 1000).toFixed(2)}<span>t</span>` : '—';
-    // the list and the breakdown only change with the form (and the language)
-    const sig = partsSig(current.parts) + '|' + panelKey() + '|' + LANG;
-    $('asmBreakBox').hidden = false; $('asmStepsBox').hidden = false;
-    if (sig !== asmSig) {
-      asmSig = sig; $('asmScroll').scrollTop = 0;
-      const rows = new Map(); let warnN = 0;   // storey -> [floor, wall, ceiling, ceilings that are the next tier's floor (pink)]
-      const descs = []; for (let i = 1; i <= n; i++) descs.push(stepDesc(i));
-      const isShared = i => { const pi = A.order[i]; return pi != null && A.parts[pi] && A.parts[pi][13] === 1; };
-      let nShared = 0;
-      descs.forEach((dd, i) => {
-        if (!dd) return; if (dd.warn.length) warnN++;
-        const inf = dd.inf; if (inf.role == null) return;
-        const st = inf.storey || 1, col = inf.role === 1 ? 1 : inf.role === 2 ? 2 : 0;
-        if (!rows.has(st)) rows.set(st, [0, 0, 0, 0]); rows.get(st)[col]++;
-        if (isShared(i) && st > 1) { nShared++; if (!rows.has(st - 1)) rows.set(st - 1, [0, 0, 0, 0]); rows.get(st - 1)[3]++; }
-      });
-      const br = $('asmBreak'); let h = '';
-      if (rows.size) {
-        h += `<span></span><span class="bh">${T('床', 'Floor')}</span><span class="bh">${T('壁', 'Wall')}</span><span class="bh">${T('天井', 'Ceiling')}</span>`;
-        const tot = [0, 0, 0];
-        [...rows.keys()].sort((a, b) => a - b).forEach(st => { const r = rows.get(st); for (let i = 0; i < 3; i++) tot[i] += r[i];
-          h += `<span class="br">${T(st + '層目', 'Tier ' + st)}</span>` + r.slice(0, 3).map((v, i) => i === 2 && r[3]
-            ? `<span class="bc bs" title="${T(`${st + 1}層目の床と兼ねる1枚（合計では床に数えます）`, `the same panels as the floor of tier ${st + 1} (counted once, as floors)`)}">${v + r[3]}</span>`
-            : `<span class="bc${v ? '' : ' zero'}">${v}</span>`).join(''); });
-        const other = n - tot[0] - tot[1] - tot[2];
-        if (rows.size > 1) h += `<span class="br">${T('合計', 'Total')}</span>` + tot.map(v => `<span class="bc bt">${v}</span>`).join('');
-        if (other > 0) h += `<span class="br" style="grid-column:1 / -1">${T(`ほかに、まとめて組む部分 ${other}枚`, `plus ${other} panels that go in together`)}</span>`;
-        if (nShared) h += `<span class="bnote" style="grid-column:1 / -1"><i></i>${T(`天井の色付きの${nShared}枚は、下の層の天井と上の層の床を兼ねる1枚です（合計では床として1回だけ数えます）。3Dのピンクは、パネルが重なるため両方を半分ずつ削る所です。`, `The ${nShared} highlighted ceiling panels are each both the ceiling below and the floor above (counted once, as floors). Pink in 3D marks where panels overlap and are both trimmed by half.`)}</span>`;
-      } else h = `<span class="br" style="grid-column:1 / -1">${T(`パネル ${n}枚`, `${n} panels`)}</span>`;
-      br.innerHTML = h;
-      // steps, grouped by tier
-      const ol = $('asmSteps'); ol.innerHTML = ''; let lastSt = null;
-      descs.forEach((dd, i) => {
-        const st = dd && dd.inf.role != null && !dd.inf.core ? (dd.inf.storey || 1) : null;
-        if (st != null && st !== lastSt && rows.size > 1) { const g = document.createElement('li'); g.className = 'grp'; g.textContent = T(`${st}層目`, `Tier ${st}`); ol.appendChild(g); lastSt = st; }
-        const li = document.createElement('li'); li.dataset.k = i + 1; if (isShared(i)) li.classList.add('sh');
-        const lab = dd ? (dd.role || (dd.inf.core ? T('まとめて組む部分', 'Interlocked group') : T('パネル', 'Panel'))) + ' · ' + dd.how.split('。')[0].split('. ')[0].split('：')[0].split(':')[0] : T('パネル', 'Panel');
-        li.innerHTML = `<span class="sn">${i + 1}</span><span class="sl">${esc(lab)}</span><span class="sw${dd && dd.warn.length ? '' : ' no'}"></span>`;
-        if (dd && dd.warn.length) li.title = dd.warn.join(' · ');
-        li.addEventListener('click', () => goStep(i + 1));
-        ol.appendChild(li);
-      });
-      $('asmNote').textContent = T('手順を押すと、そこまで組んだ状態を表示します。青いパネルがその手順で入れるパネル、矢印が入れる向きです。', 'Press a step to see the form built up to it. The blue panel is the one that goes in at that step; the arrow shows which way it goes in.')
-        + (warnN ? T(` 赤い点の手順（${warnN}か所）は、仮の支えや控えなどが必要です。`, ` Steps with a red dot (${warnN}) need temporary shoring or bracing.`) : '');
-    }
-    // the current step
-    const now = $('asmNow');
-    if (k >= n) now.innerHTML = `<div class="an-head"><span class="an-num">${n}<span>/ ${n}</span></span><span class="an-role">${T('完成', 'Complete')}</span></div><div class="an-how">${T('「前へ」か手順の一覧で、1枚ずつ組む様子を確かめられます。', 'Use “Back” or the step list to go through the assembly one panel at a time.')}</div>`;
-    else if (k <= 0) now.innerHTML = `<div class="an-head"><span class="an-num">0<span>/ ${n}</span></span><span class="an-role">${T('組み立て前', 'Before assembly')}</span></div><div class="an-how">${T('「次へ」で1枚目から順に組みます。', 'Press “Next” to start with the first panel.')}</div>`;
-    else {
-      const dd = stepDesc(k);
-      now.innerHTML = `<div class="an-head"><span class="an-num">${k}<span>/ ${n}</span></span><span class="an-role">${esc(dd && dd.role ? dd.role : dd && dd.inf.core ? T('まとめて組む部分', 'Interlocked group') : T('パネル', 'Panel'))}</span></div>`
-        + (dd ? `<div class="an-how">${esc(dd.how + (dd.mesh ? ' · ' + dd.mesh : ''))}</div>` + dd.warn.map(w => `<div class="an-warn">${esc(w)}</div>`).join('') : '');
-    }
-    const ol = $('asmSteps');
-    ol.querySelectorAll('li[data-k]').forEach(li => { const j = +li.dataset.k; li.classList.toggle('cur', j === k); li.classList.toggle('done', j < k); });
-    const cur = ol.querySelector('li.cur');
-    if (cur && asmFollow) { const sc = $('asmScroll'), r = cur.getBoundingClientRect(), rs = sc.getBoundingClientRect(); if (r.top < rs.top || r.bottom > rs.bottom) sc.scrollTop += r.bottom > rs.bottom ? r.bottom - rs.bottom + 8 : r.top - rs.top - 8; }
-    asmFollow = false;
-    $('asmPrevBtn').disabled = k <= 0; $('asmNextBtn').disabled = k >= n;
-  }
   function updateUI() {
     updatePhoneUI(); renderCuts();
     const p = provider(); if (staticBox.open && p && p.ensure && current && current.parts) p.ensure();
@@ -1415,7 +1335,7 @@
     updateSliderFill(buildOrderSlider, '#171717');
     dirVal.textContent = `${state.direction}°` + T('（水平の揺れ2方向（X・Y）をこの角度だけ回す。Z方向の揺れはそのまま）', ' (the two horizontal components X and Y are turned by this angle; Z stays)'); updateSliderFill(dirSlider, '#171717');
     frictionVal.textContent = state.friction.toFixed(2); updateSliderFill(frictionSlider, '#171717');
-    renderActions(); renderAna(); renderAsm();
+    renderActions(); renderAna();
     paint();
   }
 
@@ -1666,7 +1586,7 @@
       const d = f.data, n = d.parts ? d.parts.length : 0, pk = presetKey({ kind: 'saved', id: f.id, owner: f.owner });
       let spec = T(`${n} 枚`, `${n} panels`) + (d.bodies && d.bodies.length > 1 ? T(` · ${d.bodies.length}個の塊`, ` · ${d.bodies.length} shells`) : '');
       const ms = !DESIGN && pk && TD && TD[pk] ? galleryShindo(TD[pk]) : null; if (ms) spec += ` · ${ms}`;
-      galleryList.appendChild(galleryItem('saved', f.id, f.owner, Store.author(f), formTitle(f), spec, d.parts || [], 'saved:' + f.owner + '/' + f.id + '@' + d.updatedAt, ms ? T('耐震の目安＝標準の揺れで、倒れずに耐えた最大の震度（地面に置いただけ・摩擦0.40）', 'Seismic rating = the highest JMA intensity survived in the standard ground motion (resting on the ground, friction 0.40)') : ''));
+      galleryList.appendChild(galleryItem('saved', f.id, f.owner, DESIGN && Store.author(f) === 'FitHouse' ? 'F.I.T' : Store.author(f), formTitle(f), spec, d.parts || [], 'saved:' + f.owner + '/' + f.id + '@' + d.updatedAt, ms ? T('耐震の目安＝標準の揺れで、倒れずに耐えた最大の震度（地面に置いただけ・摩擦0.40）', 'Seismic rating = the highest JMA intensity survived in the standard ground motion (resting on the ground, friction 0.40)') : ''));
     });
     if (!TD && (D.dynPrecomputed || []).includes(panelKey())) loadDyn(panelKey()).then(t => { if (t && state.mode === 'gallery') { buildGallery(); updateUI(); } });
     if (state.mode === 'gallery') { leftPanelBadge.textContent = `${saved.length} FORMS`; leftPanelBadge.hidden = false; }
@@ -1685,7 +1605,7 @@
     if (!current || !current.parts) return;
     const f = current.sel ? Store.get(current.sel.owner, current.sel.id) : null;
     const bodies = f && f.data && f.data.bodies ? f.data.bodies
-      : (state.mode === 'create' && custom.bodies.length ? custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true }))
+      : (state.mode === 'create' && custom.bodies.length ? custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true, ...(DESIGN ? { mods: modsOf(b).map(m => m.join(';')) } : {}) }))
         : FH.partsToBodies(current.parts).map(b => ({ cubes: b.cubes, off: b.off, locked: true })));
     const removedParts = state.mode === 'create' && custom.tiled ? custom.tiled.filter(p => custom.removed.includes(pkey(p))) : f && f.data && f.data.removedParts ? f.data.removedParts : [];
     const payload = { format: 'fithouse-v1', name: current.title || 'fithouse', panel: [state.panel.a, state.panel.t], parts: current.parts, bodies };
@@ -1707,7 +1627,7 @@
     const layerOf = pi => 'FH_' + roleOf(parts[pi]) + (plan && plan.typeOf[pi] >= 0 ? '_' + typeName(plan.typeOf[pi]) : '');   // trimmed panels: one layer per type (FH_WALL_A ...)
     const LAYERS = [...new Set(['FH_FLOOR', 'FH_WALL', 'FH_ROOF', ...parts.map((_, i) => layerOf(i))])].map(l => [l, WOOD]);
     const f = v => (Math.round(v * 1000) / 1000).toString();
-    g(999, 'FitHouse panels - units: millimetres, scale 1:1, Z up. One POLYLINE polyface mesh per panel, wood colour (ACI 31) by layer.');
+    g(999, (DESIGN ? 'F.I.T' : 'FitHouse') + ' panels - units: millimetres, scale 1:1, Z up. One POLYLINE polyface mesh per panel, wood colour (ACI 31) by layer.');
     g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(9, '$MEASUREMENT'); g(70, 1); g(0, 'ENDSEC');
     g(0, 'SECTION'); g(2, 'TABLES');
     g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0.0); g(0, 'ENDTAB');
@@ -1790,7 +1710,7 @@
     try {
       const obj = JSON.parse(await file.text());
       if (!obj || !Array.isArray(obj.parts) || !obj.parts.length || !obj.parts.every(p => Array.isArray(p) && p.length >= 10 && p.every(Number.isFinite))) {
-        throw new Error(T('有効なFitHouse JSONデータではありません。', 'Not a valid FitHouse JSON file.'));
+        throw new Error(DESIGN ? T('このアプリで使えるJSONデータではありません。', 'Not a JSON file this app can read.') : T('有効なFitHouse JSONデータではありません。', 'Not a valid FitHouse JSON file.'));
       }
       const keepPart = p => p.length >= 13 ? (p[13] === 1 ? p.slice(0, 14) : p.slice(0, 13)) : [...p.slice(0, 10), ...FH.partOff(p)];
       const parts = obj.parts.map(keepPart);
@@ -1966,10 +1886,10 @@
     if (seq === checkSeq && !custom.tiled) { renderBlocks(); refreshCreateStatus(); }
   }
 
-  function snapshotBodies() { return custom.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey })); }
+  function snapshotBodies() { return custom.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey, mods: b.mods })); }
   function pushHistory() { custom.history.push({ bodies: snapshotBodies(), active: custom.active }); if (custom.history.length > 100) custom.history.shift(); custom.future = []; updateHistoryBtns(); }
   function restoreSnap(h) {
-    custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey }));
+    custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey, mods: b.mods }));
     custom.bodies.forEach(b => { if (b.base && b.baseKey && b.baseKey !== custom.floors + '|' + cubesKey(b)) b.base = null; });   // laid out for another number of storeys
     custom.active = h.active; customChanged(); }
   function undo() {
@@ -2019,7 +1939,7 @@
     if (custom.tiled) {
       const nO = A && A.overlapCells ? A.overlapCells.length : 0, nSh = (shownParts() || []).filter(p => p[13] === 1).length;
       const plan = nO ? curPlan() : null, nT = plan ? plan.types.length : 0, nP = plan ? plan.types.reduce((a, t) => a + t.parts.length, 0) : 0;
-      createStatus.textContent = (nO ? T(`ピンクは、実際に組んだときにパネルが重なる所（${nO}か所、${state.panel.t}mm角）です。垂直の面で切り分け、重なる2枚を半分ずつ削って組みます。新しく必要なパネルは${nT}種類（${nP}枚）で、形と寸法は右の「新しく必要なパネル」に出ています。`, `Pink marks where panels overlap once built (${nO} spot${nO > 1 ? 's' : ''}, ${state.panel.t} mm cubes). The overlap is divided by an upright plane, and both panels are trimmed by half. That needs ${nT} new panel type${nT > 1 ? 's' : ''} (${nP} panels); see “New panels needed” on the right.`) : '')
+      createStatus.textContent = (nO ? T(`ピンクは、実際に組んだときにパネルが重なる所（${nO}か所、${state.panel.t}mm角）です。垂直の面で切り分け、重なる2枚を半分ずつ削って組みます。新しく必要なパネルは${nT}種類（${nP}枚）で、形と寸法は${DESIGN ? '3Dの上の「新しいパネル」' : '右の「新しく必要なパネル」'}に出ています。`, `Pink marks where panels overlap once built (${nO} spot${nO > 1 ? 's' : ''}, ${state.panel.t} mm cubes). The overlap is divided by an upright plane, and both panels are trimmed by half. That needs ${nT} new panel type${nT > 1 ? 's' : ''} (${nP} panels); see ${DESIGN ? '“New panels” over the 3D view' : '“New panels needed” on the right'}.`) : '')
         + (nSh ? T(`${nO ? ' ' : ''}下の階の天井と上の階の床は、同じパネル（${nSh}枚）を兼ねています（2枚重ねにはしていません）。`, `${nO ? ' ' : ''}The ceiling below and the floor above are the same panels (${nSh}); no second layer is stacked.`) : '');
       return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
@@ -2086,7 +2006,7 @@
     if (!keepTiles) { custom.tiled = null; custom.removed = []; custom.retake = []; custom.removeMode = false; } stopBatch();
     clearAssembly(); renderBlocks(); blockGroup.visible = !custom.tiled; state.buildStep = 0;
     current = { title: custom.name || T('オリジナル形状', 'Custom form'), parts: null, provider: null };
-    updateSaveBtn(); refreshCreateStatus(); updateUI(); scheduleCheck(); updateRemoveUI();
+    updateSaveBtn(); refreshCreateStatus(); updateUI(); scheduleCheck(); updateRemoveUI(); if (!custom.tiled) keepInView();
   }
 
   function pickBlock(e) {
@@ -2212,6 +2132,7 @@
     if (!sameSpot) pumpHover(hoverCtx);
   }
   function placeAt(e, remove) {
+    if (custom.tiled && DESIGN && remove && touchRemove && !custom.removeMode) customChanged();      // "Remove" is on: back to blocks and take it out in one tap
     if (custom.tiled) {
       if (remove || !A || !A.mesh) return;
       const rect = canvas.getBoundingClientRect();
@@ -2243,11 +2164,132 @@
         custom.bodies.push({ cubes: new Set(), off, locked: false, base: null }); bi = custom.bodies.length - 1; custom.pendingNew = false;
       }
       const b = custom.bodies[bi];
+      if (DESIGN) b.mods = modsOf(b).concat([cells.map(k3).filter(k => !b.cubes.has(k))]);      // what one tap puts down is one module
       for (const c of cells) b.cubes.add(k3(c));
       b.base = null; custom.active = bi;
     }
     custom.bodies = custom.bodies.filter(b => b.cubes.size); if (custom.active >= custom.bodies.length) custom.active = Math.max(0, custom.bodies.length - 1);
     customChanged();
+  }
+
+  // ------------------------------------------------------------------ modules (design edition): press and hold one, drag it anywhere
+  // A module is what one tap put down. Forms made before modules were recorded are split into 3x3x3 blocks, slabs, bars and
+  // single cells, largest first. b.mods is never changed in place, so the undo history can share it.
+  function splitModules(keys) {
+    const left = new Set(keys), out = [], cells = keys.map(k => k.split(',').map(Number)).sort((a, b) => a[2] - b[2] || a[1] - b[1] || a[0] - b[0]);
+    for (const [X, Y, Z] of [[3, 3, 3], [3, 3, 1], [3, 1, 3], [1, 3, 3], [3, 1, 1], [1, 3, 1], [1, 1, 3], [1, 1, 1]]) for (const c of cells) {
+      if (!left.has(k3(c))) continue;
+      const box = []; for (let x = 0; x < X; x++) for (let y = 0; y < Y; y++) for (let z = 0; z < Z; z++) box.push(k3([c[0] + x, c[1] + y, c[2] + z]));
+      if (box.every(k => left.has(k))) { box.forEach(k => left.delete(k)); out.push(box); }
+    }
+    return out;
+  }
+  function modsOf(b) {
+    const seen = new Set(), m = (b.mods || []).map(a => a.filter(k => b.cubes.has(k) && !seen.has(k) && seen.add(k))).filter(a => a.length);
+    const rest = [...b.cubes].filter(k => !seen.has(k));
+    return b.mods = rest.length ? m.concat(splitModules(rest)) : m;
+  }
+  const tapTol = e => DESIGN && e.pointerType === 'touch' ? 10 : 6;      // px a pointer may wander and still count as a tap
+  const HOLD_MS = 380;
+  var mv = null, holdTimer = null;                                       // mv: the module being moved
+  const moveMat = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.78 });
+  const moveMats = { ok: moveMat(0x6f9cf0), ng: moveMat(0xf0694c), overlap: moveMat(0xf4cd4e), checking: moveMat(0xd8c3a5), unknown: moveMat(0xc4bfcb) };
+  function armHold(e) {
+    clearTimeout(holdTimer);
+    if (!DESIGN || state.mode !== 'create' || e.button !== 0 || e.shiftKey || e.altKey || custom.removeMode) return;
+    const at = { x: e.clientX, y: e.clientY, pid: e.pointerId };
+    holdTimer = setTimeout(() => { if (isDragging && !dragMoved && !multiTouch) startMove(at); }, HOLD_MS);
+  }
+  function startMove(at) {
+    if (!blockGroup) return;
+    const vis = blockGroup.visible; blockGroup.visible = true;           // after the layout the blocks are still there, hidden
+    const pk = pickBlock({ clientX: at.x, clientY: at.y }); blockGroup.visible = vis;
+    if (!pk || !pk.remove) return;
+    const bi = pk.hitBody, b = custom.bodies[bi], mods = modsOf(b), key = k3(pk.remove), mi = mods.findIndex(m => m.includes(key));
+    if (mi < 0) return;
+    stopShake(); stopBuildPlay();
+    const cells = mods[mi].map(k => k.split(',').map(Number)), lo = [0, 1, 2].map(k => Math.min(...cells.map(c => c[k]))), dim = [0, 1, 2].map(k => Math.max(...cells.map(c => c[k])) - lo[k] + 1);
+    const inMod = new Set(mods[mi]);
+    mv = { pid: at.pid, bi, b, all: b.cubes, mods, mi, rel: cells.map(c => c.map((v, k) => v - lo[k])), lo, dim, at, moved: false, target: { bi, lo },
+      tiled: custom.tiled ? { tiled: custom.tiled, removed: custom.removed.slice() } : null };
+    if (custom.tiled) { custom.tiled = null; custom.removed = []; clearAssembly(); }
+    b.cubes = new Set([...b.cubes].filter(k => !inMod.has(k))); custom.active = bi;
+    renderBlocks(); assemblyGroup.updateMatrixWorld(true);
+    // the point the module stands on follows the finger, so the module stays under it
+    const f = moduleFoot(lo, b.off).applyMatrix4(assemblyGroup.matrixWorld).project(camera), r = canvas.getBoundingClientRect();
+    mv.dx = r.left + (f.x + 1) / 2 * r.width - at.x; mv.dy = r.top + (1 - f.y) / 2 * r.height - at.y;
+    if (navigator.vibrate) { try { navigator.vibrate(18); } catch (e) { /* not allowed */ } }
+    canvas.classList.add('moving'); showMoveHint(true); drawMoving();
+  }
+  function moduleFoot(lo, off) {
+    const a = state.panel.a, t = state.panel.t;
+    return new THREE.Vector3(((lo[0] + mv.dim[0] / 2) * a + off[0] * t) / 1000, (lo[2] * a + off[2] * t) / 1000, -((lo[1] + mv.dim[1] / 2) * a + off[1] * t) / 1000);
+  }
+  const movedCells = (lo, m) => m.rel.map(c => c.map((v, k) => v + lo[k]));
+  function moveTo(x, y) {
+    if (!mv.moved && Math.hypot(x - mv.at.x, y - mv.at.y) < 8) return;
+    mv.moved = true;
+    const t = moveTarget(x + mv.dx, y + mv.dy); if (!t || (t.bi === mv.target.bi && k3(t.lo) === k3(mv.target.lo))) return;
+    mv.target = t; drawMoving();
+  }
+  // where the module would stand: on the ground or on top of what is under it, beside a block when its side is under the finger;
+  // moved aside by a few cells, or on top, when the place is taken
+  function moveTarget(x, y) {
+    const pk = pickBlock({ clientX: x, clientY: y }); if (!pk) return null;
+    const bi = pk.hitBody != null ? pk.hitBody : mv.bi, cubes = custom.bodies[bi].cubes, n = pk.normal, d = mv.dim;
+    const lo = [0, 1, 2].map(k => n[k] > 0 ? pk.add[k] : n[k] < 0 ? pk.add[k] - d[k] + 1 : pk.add[k] - Math.floor((d[k] - 1) / 2));
+    if (pk.remove && !n[2]) { const m = modsOfRest(bi).find(q => q.has(k3(pk.remove))); lo[2] = m ? m.z : pk.add[2]; }      // beside a block: level with its foot
+    lo[2] = Math.max(0, lo[2]);
+    for (const k of [0, 1]) if (Math.abs(lo[k] - mv.lo[k]) > 40) return null;                                          // near the horizon: far away
+    const has = c => cubes.has(k3(c)), free = q => !movedCells(q, mv).some(has);
+    const joined = q => q[2] === 0 || movedCells(q, mv).some(c => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(v => has([c[0] + v[0], c[1] + v[1], c[2] + v[2]])));
+    for (let z = lo[2]; z < lo[2] + 40; z++) for (const [sx, sy] of MOVE_SHIFTS) { const q = [lo[0] + sx, lo[1] + sy, z]; if (free(q) && joined(q)) return { bi, lo: q }; }
+    return null;
+  }
+  const MOVE_SHIFTS = []; for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) MOVE_SHIFTS.push([x, y]);
+  MOVE_SHIFTS.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  function modsOfRest(bi) {      // the other modules of a body, each as a set with its lowest level
+    const list = bi === mv.bi ? mv.mods.filter((_, i) => i !== mv.mi) : modsOf(custom.bodies[bi]);
+    return list.map(m => { const q = new Set(m); q.z = Math.min(...m.map(k => +k.split(',')[2])); return q; });
+  }
+  function drawMoving() {
+    const m = mv, t = m.target, cells = movedCells(t.lo, m), b = custom.bodies[t.bi];
+    if (!ghostMesh) { ghostMesh = new THREE.Group(); assemblyGroup.add(ghostMesh); }
+    clearGhost(); addGhostCells(cells, b.off, moveMats.checking); ghostMesh.visible = true;
+    // blue / yellow / red as soon as the check of the form with the module in this place is done
+    clearTimeout(m.timer);
+    m.timer = setTimeout(() => {
+      if (mv !== m || m.target !== t) return;
+      const after = new Set(b.cubes); cells.forEach(c => after.add(k3(c)));
+      const plan = { after: hoverStatus(after) }, key = plan.after.key;
+      const tint = () => {
+        if (mv !== m || m.target !== t) return;
+        const st = planStatus(plan); ghostMesh.children.forEach(c => { if (c.isMesh) c.material = moveMats[st] || moveMats.checking; });
+        if (st === 'checking') { const c = checkCache.get(key); requestHover(key, keyCubes(key), tint, !!(c && c.relaxPending)); }
+      };
+      tint();
+    }, 70);
+  }
+  function endMove(commit) {
+    const m = mv, t = m.target; mv = null; clearTimeout(m.timer); canvas.classList.remove('moving'); showMoveHint(false);
+    if (ghostMesh) { clearGhost(); ghostMesh.visible = false; }
+    const rest = m.b.cubes; m.b.cubes = m.all; hoverCtx = null;
+    if (!commit || (t.bi === m.bi && k3(t.lo) === k3(m.lo))) {           // back where it was: nothing has changed
+      if (m.tiled) { custom.tiled = m.tiled.tiled; custom.removed = m.tiled.removed; renderBlocks(); showTiled(); }
+      else renderBlocks();
+      return;
+    }
+    const to = custom.bodies[t.bi], keys = movedCells(t.lo, m).map(k3), toMods = t.bi === m.bi ? null : modsOf(to);
+    pushHistory();
+    m.b.cubes = new Set(rest); m.b.mods = m.mods.filter((_, i) => i !== m.mi); m.b.base = null;
+    to.cubes = new Set(to.cubes); keys.forEach(k => to.cubes.add(k)); to.mods = (toMods || m.b.mods).concat([keys]); to.base = null;
+    custom.active = t.bi;
+    custom.bodies = custom.bodies.filter(b => b.cubes.size); custom.active = Math.max(0, custom.bodies.indexOf(to));
+    customChanged();
+  }
+  function showMoveHint(on) {
+    let h = $('moveHint'); if (!h) { h = document.createElement('div'); h.id = 'moveHint'; h.className = 'build-step-info move-hint'; h.setAttribute('role', 'status'); stageWrap.appendChild(h); }
+    h.hidden = !on; if (on) h.textContent = TOUCH ? T('動かして、置きたい所で指を離す', 'Drag, then lift your finger to put it down') : T('動かして、置きたい所でボタンを離す（Escで取り消し）', 'Drag, then release to put it down (Esc cancels)');
   }
 
   const reason = k => (T(REASONS, REASONS_EN)[k] || k);
@@ -2380,7 +2422,7 @@
     const removedParts = Array.isArray(src.removedParts) ? src.removedParts : [];
     if (src.parts && removedParts.length) src = Object.assign({}, src, { parts: src.parts.concat(removedParts) });   // the full layout; the taken-out panels are hidden again below
     if (src.bodies && src.bodies.length) {
-      custom.bodies = src.bodies.map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off.slice(), locked: b.locked !== false, base: null }));
+      custom.bodies = src.bodies.map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off.slice(), locked: b.locked !== false, base: null, mods: DESIGN && Array.isArray(b.mods) ? b.mods.map(m => String(m).split(';')) : null }));
       if (src.parts) { const pb = FH.partsToBodies(src.parts); if (pb.length === custom.bodies.length) pb.forEach((b, i) => { custom.bodies[i].base = b.parts; custom.bodies[i].off = b.off; }); }
     } else if (src.parts) {
       custom.bodies = FH.partsToBodies(src.parts).map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off, locked: true, base: b.parts }));
@@ -2443,6 +2485,8 @@
     document.querySelector('[data-brush-label="slab"]').textContent = T('3×3×1マスの板', '3×3×1 slab');
     document.querySelector('[data-brush-label="1"]').textContent = T('1マス', 'Single cell');
     document.querySelector('[data-brush-label="bar"]').textContent = T('3×1×1マスの棒', '3×1×1 bar');
+    if (DESIGN) [['3', '3×3×3', T('マス', ' cube')], ['slab', '3×3×1', T('マスの板', ' slab')], ['bar', '3×1×1', T('マスの棒', ' bar')]]
+      .forEach(([k, size, what]) => document.querySelector(`[data-brush-label="${k}"]`).replaceChildren(size, document.createElement('wbr'), what));   // breaks after the size, never inside a word
   }
   function updateSaveBtn() {
     const ex = custom.id ? Store.get(custom.owner, custom.id) : null;
@@ -2457,7 +2501,7 @@
     custom.name = name;
     const data = {
       name, parts: shownParts(), panel: [state.panel.a, state.panel.t],
-      bodies: custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true })),
+      bodies: custom.bodies.map(b => ({ cubes: [...b.cubes].map(s => s.split(',').map(Number)), off: b.off, locked: true, ...(DESIGN ? { mods: modsOf(b).map(m => m.join(';')) } : {}) })),
     };
     if (custom.bodies.every(b => b.optimized)) data.layoutOpt = LAYOUT_V;
     if (custom.floors > 1 && maxTiers() > 1) data.floors = Math.min(custom.floors, maxTiers());
@@ -2524,8 +2568,26 @@
     const tx = orbit.tx || 0, tz = orbit.tz || 0;
     camera.position.set(tx + x, y, tz + z); camera.lookAt(tx, orbit.targetY, tz);
   }
+  // Design edition: when the form being built grows out of the view, the camera steps back just enough (never when zoomed in on purpose)
+  var glide = null;
+  function keepInView() {
+    if (!DESIGN || state.mode !== 'create' || !custom.bodies.length || orbit.radius < orbitHome.radius * 0.7) return;
+    const a = state.panel.a / 1000, t = state.panel.t / 1000, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (const b of custom.bodies) for (const key of b.cubes) key.split(',').forEach((v, k) => { const q = v * a + b.off[k] * t; lo[k] = Math.min(lo[k], q); hi[k] = Math.max(hi[k], q + a); });
+    if (lo[0] > hi[0]) return;
+    assemblyGroup.updateMatrixWorld(true);
+    const pts = []; for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) pts.push(new THREE.Vector3(x, z, -y).applyMatrix4(assemblyGroup.matrixWorld));
+    const h = canvas.clientHeight || 1, hud = DOCK.matches ? document.querySelector('.stage-left').getBoundingClientRect().bottom - canvas.getBoundingClientRect().top + 6 : 58, top = 1 - 2 * Math.min(0.36, hud / h), foot = -1 + 2 * Math.min(0.3, 78 / h), was = { r: orbit.radius, y: orbit.targetY };
+    const fits = (rad, y) => { orbit.radius = rad; orbit.targetY = y; updateCamera(); camera.updateMatrixWorld(true); return pts.every(p => { const v = p.clone().project(camera); return Math.abs(v.x) < 0.96 && v.y < top && v.y > foot; }); };
+    let goal = null; const y1 = Math.max(was.y, (hi[2] - lo[2]) * 0.45);
+    if (!fits(was.r, was.y)) for (let f = 1; f <= 2.6 && !goal; f *= 1.06) if (fits(was.r * f, y1)) goal = { r: was.r * f, y: y1 };
+    orbit.radius = was.r; orbit.targetY = was.y; updateCamera(); camera.updateMatrixWorld(true);
+    if (!goal) return;
+    radiusRange[1] = Math.max(radiusRange[1], goal.r * 1.5); glide = { from: was, to: goal, t0: performance.now() };
+  }
   function animate() {
     requestAnimationFrame(animate);
+    if (glide) { const u = Math.min(1, (performance.now() - glide.t0) / 260), e = 1 - (1 - u) * (1 - u); orbit.radius = glide.from.r + (glide.to.r - glide.from.r) * e; orbit.targetY = glide.from.y + (glide.to.y - glide.from.y) * e; if (u >= 1) glide = null; }
     tickQuake(performance.now());
     if (A && A.ovl) {   // overlap markers pulse; hidden while panels move in the earthquake playback
       const now = performance.now(); A.ovl.visible = state.cutView === 'pink' && !(Q.t && Q.t.length) && state.buildStep >= A.parts.length;
@@ -2535,7 +2597,9 @@
   }
   function resizeViewport() {
     const rect = stageWrap.getBoundingClientRect(), w = Math.max(200, Math.floor(rect.width)), h = Math.max(200, Math.floor(rect.height));
-    camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    const k = fitFor(w / h); if (k !== fitK) { const f = k / fitK; orbit.radius *= f; orbitHome.radius *= f; radiusRange[1] = Math.max(radiusRange[1], orbitHome.radius * 2); fitK = k; }   // turned: same size on screen
+    renderer.setSize(w, h, false);
   }
 
   // ------------------------------------------------------------------ events
@@ -2555,13 +2619,15 @@
   }
   const pinchState = () => { const [a, b] = [...touchPts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
   canvas.addEventListener('pointerdown', e => {
+    glide = null;
     if (e.pointerType === 'touch') {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touchPts.size >= 2) { pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
+      if (touchPts.size >= 2) { clearTimeout(holdTimer); if (mv) endMove(false); pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
     }
-    dragBtn = e.button; dragMoved = false; zooming = !e.shiftKey && (e.button === 1 || (e.button === 2 && (e.ctrlKey || e.metaKey))); panning = !zooming && e.shiftKey; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } });
+    dragBtn = e.button; dragMoved = false; zooming = !e.shiftKey && (e.button === 1 || (e.button === 2 && (e.ctrlKey || e.metaKey))); panning = !zooming && e.shiftKey; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } armHold(e); });
   canvas.addEventListener('pointermove', e => {
     lastHoverEv = e;
+    if (mv) { if (touchPts.has(e.pointerId)) touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (e.pointerId === mv.pid) moveTo(e.clientX, e.clientY); return; }
     if (touchPts.has(e.pointerId)) {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2 && pinch) {
@@ -2572,19 +2638,26 @@
       if (multiTouch) return;
     }
     if (!isDragging) { if (e.pointerType !== 'touch') updateGhost(e); return; }
+    const tol = tapTol(e);
+    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) >= tol) { dragMoved = true; clearTimeout(holdTimer); }
+    else if (DESIGN && !dragMoved) return;                      // a finger is never quite still: the view stays put until it really moves
     const dx = e.clientX - lastPointer.x, dy = e.clientY - lastPointer.y; lastPointer = { x: e.clientX, y: e.clientY };
-    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) >= 6) dragMoved = true;
     if (zooming) zoomAt(Math.exp(dy * 0.005), pointerDownPos.x, pointerDownPos.y);
     else if (panning || e.shiftKey) panBy(dx, dy);
     else { orbit.theta -= dx * 0.008; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi - dy * 0.008)); }   // past the horizon: from below the ground, looking up
     if (ghostMesh) ghostMesh.visible = false;
   });
   canvas.addEventListener('pointerup', e => {
+    clearTimeout(holdTimer);
+    if (mv && e.pointerId === mv.pid) {
+      const r = canvas.getBoundingClientRect(), inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      touchPts.delete(e.pointerId); isDragging = false; panning = false; zooming = false; endMove(inside); return;
+    }
     if (touchPts.delete(e.pointerId) && multiTouch) { if (touchPts.size < 2) pinch = null; if (!touchPts.size) multiTouch = false; isDragging = false; panning = false; return; }
     isDragging = false; const wasPan = panning; panning = false;
     const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     zooming = false;
-    if (state.mode === 'create' && moved < 6 && !dragMoved && e.button === 0 && !wasPan) {
+    if (state.mode === 'create' && moved < tapTol(e) && !dragMoved && e.button === 0 && !wasPan) {
       const wasMoving = !!(A && A.posed) || !!Q.job;                 // the panels on screen are displaced: this click only stops the playback
       stopShake();
       if (!(wasMoving && custom.tiled && custom.removeMode)) placeAt(e, e.altKey || touchRemove);
@@ -2593,7 +2666,7 @@
       stopShake(); placeAt(e, true); updateGhost(e);
     }
   });
-  canvas.addEventListener('pointercancel', e => { touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; zooming = false; if (ghostMesh) ghostMesh.visible = false; });
+  canvas.addEventListener('pointercancel', e => { clearTimeout(holdTimer); if (mv && e.pointerId === mv.pid) endMove(false); touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; zooming = false; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('contextmenu', e => e.preventDefault());   // the right button orbits; a right click is handled on pointerup
   // Wheel: turning a wheel always zooms about the cursor (a smooth-scrolling mouse looks like a trackpad, so the kind is not guessed).
@@ -2605,7 +2678,7 @@
     canvas.addEventListener('gestureend', e => { e.preventDefault(); gestureScale = null; }, { passive: false });
   }
   canvas.addEventListener('wheel', e => {
-    e.preventDefault();
+    e.preventDefault(); glide = null;
     let dx = e.deltaX, dy = e.deltaY; if (e.deltaMode === 1) { dx *= 32; dy *= 32; } else if (e.deltaMode === 2) { dx *= 400; dy *= 400; }
     if (e.ctrlKey) { if (gestureScale == null) zoomAt(Math.exp(Math.max(-60, Math.min(60, dy)) * 0.01), e.clientX, e.clientY); return; }   // trackpad pinch (Chrome, Firefox, Edge)
     const now = performance.now();
@@ -2623,21 +2696,44 @@
   function setTouchRemove(on) {
     touchRemove = on; touchAddChip.classList.toggle('active-add', !on); touchRemChip.classList.toggle('active-remove', on);
     touchAddChip.setAttribute('aria-pressed', String(!on)); touchRemChip.setAttribute('aria-pressed', String(on));
+    const rc = $('removeChip'); if (rc) { rc.classList.toggle('active', on); rc.setAttribute('aria-pressed', String(on)); document.documentElement.classList.toggle('removing', on); }
   }
-  $('asmPrevBtn').addEventListener('click', () => { asmFollow = true; goStep(state.buildStep - 1); });
-  $('asmNextBtn').addEventListener('click', () => { asmFollow = true; goStep(state.buildStep + 1); });
   touchAddChip.addEventListener('click', () => setTouchRemove(false)); touchRemChip.addEventListener('click', () => setTouchRemove(true));
   if (PHONE && !DESIGN) {
     const right = shakeBtn.closest('.panel'), bar = document.createElement('div'); bar.className = 'sim-actions';
     bar.appendChild(anaBtn); bar.appendChild(shakeBtn); right.appendChild(bar);
   }
+  // ---- design edition: one page for computers, tablets and phones, upright or sideways
+  const COMPACT = matchMedia('(orientation: portrait) and (max-width: 1100px), (max-width: 640px), (orientation: landscape) and (max-height: 560px)');
+  const DOCK = matchMedia('(orientation: portrait) and (max-width: 1100px), (max-width: 640px)');
+  function placeNodes() {        // narrow screens: view tools stand beside the thumb over the 3D view, form actions go to the dock
+    const tools = $('stageTools'), top = document.querySelector('.top-tools'), dock = document.querySelector('.workbench > .panel');
+    if (COMPACT.matches) tools.append($('sectionToggleBtn'), $('resetViewBtn'));
+    else { top.insertBefore($('sectionToggleBtn'), $('langBtn')); top.appendChild($('resetViewBtn')); }
+    if (DOCK.matches) (state.mode === 'create' ? $('createPanelBody') : dock).appendChild(stageActions); else document.querySelector('.stage-left').insertBefore(stageActions, cutBox);
+    if (camera) resizeViewport();
+  }
+  if (DESIGN) {
+    const tools = document.createElement('div'); tools.id = 'stageTools'; tools.className = 'stage-tools'; $('historyBtns').after(tools);
+    const rc = document.createElement('button'); rc.id = 'removeChip'; rc.className = 'block-chip remove-chip'; rc.setAttribute('aria-pressed', 'false');
+    document.querySelector('.cp-blocks .block-options').appendChild(rc); rc.addEventListener('click', () => setTouchRemove(!touchRemove));
+    COMPACT.addEventListener('change', placeNodes); DOCK.addEventListener('change', placeNodes); placeNodes();
+  }
+  function updateDesignUI() {
+    $('removeChip').textContent = T('取る', 'Remove');
+    const build = state.mode === 'create' && !custom.tiled;
+    stageHint.textContent = TOUCH
+      ? (build ? T('タップで置く · 長押しで移動 · 指1本で回転 · 指2本で拡大', 'Tap to place · hold to move · 1 finger orbits · 2 fingers zoom') : T('指1本で回転 · 指2本で拡大と移動', '1 finger orbits · 2 fingers zoom and pan'))
+      : (build ? T('クリックで置く · 長押しで移動 · 右クリックで取る · 右ドラッグで回転 · ホイールで拡大', 'Click to place · hold to move · right-click to remove · right-drag to orbit · wheel to zoom') : T('右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom'));
+  }
   function updatePhoneUI() {
     document.documentElement.classList.toggle('mode-create', state.mode === 'create');
+    if (DESIGN) { if (DOCK.matches && stageActions.parentElement !== (state.mode === 'create' ? $('createPanelBody') : document.querySelector('.workbench > .panel'))) placeNodes(); updateDesignUI(); if (window.__fsSync && TOUCH) window.__fsSync(); return; }
     if (!PHONE) return;
     $('phoneHint').textContent = state.mode === 'create' && !custom.tiled ? T('タップで積む・取る · ピンチで拡大', 'Tap to add or remove · pinch to zoom')
       : T('指で回転 · ピンチで拡大', 'Drag to orbit · pinch to zoom');
     $('rotateTitle').textContent = T('スマホを横向きにしてください', 'Turn your phone sideways');
-    $('rotateSub').textContent = DESIGN ? T('FitHouse モジュール設計は横画面で操作します。', 'The FitHouse module designer works in landscape.') : T('FitHouse 構造シミュレーターは横画面で操作します。', 'The FitHouse structural simulator works in landscape.');
+    $('rotateSub').textContent = T('FitHouse 構造シミュレーターは横画面で操作します。', 'The FitHouse structural simulator works in landscape.');
     $('touchAddChip').textContent = T('積む', 'Add'); $('touchRemChip').textContent = T('取る', 'Remove');
     if (window.__fsSync) window.__fsSync();
   }
@@ -2676,7 +2772,7 @@
       try {
         const r = de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen();
         if (r && r.then) await r;
-        try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) {}
+        try { if (!DESIGN && screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) {}
       } catch (e) { showTip(); }
     });
     document.addEventListener('fullscreenchange', sync);
@@ -2691,11 +2787,12 @@
     barDir.hidden = state.brush !== 'bar';
     if (lastHoverEv) updateGhost(lastHoverEv);
   };
-  document.querySelectorAll('.block-chip[data-brush]').forEach(chip => chip.addEventListener('click', () => setBrush(chip.dataset.brush)));
+  document.querySelectorAll('.block-chip[data-brush]').forEach(chip => chip.addEventListener('click', () => { if (DESIGN && touchRemove) setTouchRemove(false); setBrush(chip.dataset.brush); }));
   const setBarDir = d => { state.barDir = d; document.querySelectorAll('[data-bardir]').forEach(b => b.classList.toggle('active', +b.dataset.bardir === d)); if (lastHoverEv) updateGhost(lastHoverEv); };
   document.querySelectorAll('[data-bardir]').forEach(b => b.addEventListener('click', () => setBarDir(+b.dataset.bardir)));
   const BRUSH_KEYS = { '1': '3', '2': 'slab', '3': 'bar', '4': '1' };
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && mv) { endMove(false); return; }
     if (e.key === 'Alt') { altHeld = true; if (lastHoverEv) updateGhost(lastHoverEv); }
     if (state.mode !== 'create') return;
     const t = document.activeElement; if (t && (/INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable)) return;
@@ -2736,7 +2833,7 @@
   updateSliderFill(secSlider, '#171717');
   weakToggleBtn.addEventListener('click', () => { state.showWeak = !state.showWeak; weakToggleBtn.classList.toggle('active-accent', state.showWeak); weakToggleBtn.setAttribute('aria-pressed', String(state.showWeak)); paint(); });
   staticBox.addEventListener('toggle', () => { if (staticBox.open) updateUI(); else paint(); });
-  resetViewBtn.addEventListener('click', () => { orbit = Object.assign({}, orbitHome); });
+  resetViewBtn.addEventListener('click', () => { orbit = Object.assign({}, orbitHome); glide = null; keepInView(); });
   document.querySelectorAll('#viewPresets [data-view]').forEach(b => b.addEventListener('click', () => {
     const v = b.dataset.view;
     if (v === 'front') { orbit.theta = 0; orbit.phi = Math.PI / 2; }
@@ -2799,7 +2896,7 @@
       <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
       <li><b style="color:#d9a400">黄</b>：1つの殻として組めますが、どの並べ方でも、パネルの角（厚み分の立方体）が2枚で重なる所が残ります。重なりが最も少ない並べ方を探し、割り付けると重なる所だけを光らせて表示します。</li>
       <li>灰色：確認中、または時間内に判定できなかった形です。</li>
-      <li><b style="color:#e0369f">ピンク</b>：実際に組んだときに、2枚のパネルが同じ場所に入る所（パネルの厚みの角）です。組むときは、垂直の面で切り分けて、2枚とも半分ずつ削ります。右の「削った形」を押すと、削ったあとの形を型ごとに色分けして見られます。「2階建」「3階建」では、階の境目で上の階の壁の下端が重なる所に出ます。ブロックの段階では、組めるかどうかの確認が終わると表示されます。</li></ul>
+      <li><b style="color:#e0369f">ピンク</b>：実際に組んだときに、2枚のパネルが同じ場所に入る所（パネルの厚みの角）です。組むときは、垂直の面で切り分けて、2枚とも半分ずつ削ります。${DESIGN ? '3Dの上' : '右'}の「削った形」を押すと、削ったあとの形を型ごとに色分けして見られます。「2階建」「3階建」では、階の境目で上の階の壁の下端が重なる所に出ます。ブロックの段階では、組めるかどうかの確認が終わると表示されます。</li></ul>
       <p>判定は、考えられるパネルの並べ方をすべて調べています（数理最適化による全探索）。角のほぞはすべて同じ向きに出るため、たとえば平らな台の両端に、向きの違う塔を立てると、隙間なくは閉じられなくなります。</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(f.name)}</h3><p>${esc(f.desc)}</p>` : '<p>この形には説明がありません。</p>'; },
     model: () => `<h3>地震の計算の方法と根拠</h3>
@@ -2888,7 +2985,7 @@
       <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
       <li><b style="color:#d9a400">Yellow</b>: it closes as one shell, but in every layout some panel corners (a cube one thickness wide) end up shared by two panels. The layout with the fewest overlaps is used, and after “Lay out panels” only the overlapping spots glow.</li>
       <li>Grey: still checking, or the check ran out of time.</li>
-      <li><b style="color:#e0369f">Pink</b>: where two panels take the same place once built (a cube one thickness wide); an upright plane divides the overlap and both are trimmed by half. “Trimmed” on the right shows the panels as cut, coloured by type. With “2 storeys” or “3 storeys” these are where the bottom edges of the upper walls meet the storey level. On the blocks they appear once the layout check has finished.</li></ul>
+      <li><b style="color:#e0369f">Pink</b>: where two panels take the same place once built (a cube one thickness wide); an upright plane divides the overlap and both are trimmed by half. “Trimmed” ${DESIGN ? 'over the 3D view' : 'on the right'} shows the panels as cut, coloured by type. With “2 storeys” or “3 storeys” these are where the bottom edges of the upper walls meet the storey level. On the blocks they appear once the layout check has finished.</li></ul>
       <p>The check searches every possible layout of the panels (exhaustive search by mathematical optimisation). The finger joints at the corners all lean the same way, so, for example, towers at opposite ends of a flat base cannot both be closed exactly.</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(formName(f))}</h3><p>${esc(formDesc(f))}</p>` : '<p>No description for this form.</p>'; },
     model: () => `<h3>How the earthquake test works</h3>
@@ -2956,12 +3053,41 @@
       <li><b>すべての工程で、すでに組んだパネルと噛み合う面が多いものから置く</b>（同じ数なら、形全体で噛み合う面が多いもの、さらに直前のパネルに近いもの）</li></ol>
       <p>層は、水平パネルのある高さで区切っています。スライダーの下に、各パネルの役割（○層目の床・壁・天井）と入れ方を表示します。</p>
       <p><b>注意の表示：</b>ほぞは、壁どうしの角では上下に、壁と床の間では水平に交互にかみ合います。そのため、この順番では、1方向にまっすぐ動かすだけでは入らないパネルがあります（立方体は0枚、ほかの形は数枚〜数十枚）。そのパネルには「まっすぐには差し込めない」と表示します。隣のパネルを少し浮かせる・ずらすなどの工夫が必要です。真下に支えがないパネルには「仮の支えが必要」と表示します。</p>`;
+  // the design edition has no earthquake simulation, and modules can be moved
+  const DESIGN_HELP = {
+    create: () => T(`<h3>つくるの使い方</h3><ul>
+      <li><b>置く：</b>ブロックの種類を選び、地面かブロックの面を${TOUCH ? 'タップ' : 'クリック'}します。</li>
+      <li><b>動かす：</b>置いたモジュールを長押しすると持ち上がります。そのまま動かして、置きたい所で${TOUCH ? '指' : 'ボタン'}を離します。ほかのモジュールの上にも横にも置けます。1回で置いたかたまりが1つのモジュールです。${TOUCH ? '動かしている途中で2本目の指を触れると取り消せます。' : 'Escキーで取り消せます。'}</li>
+      <li><b>取る：</b>${TOUCH ? '「取る」を押してから、取りたい所をタップします。もう一度「取る」かブロックの種類を押すと、置く操作に戻ります。' : '取りたい所を右クリックします（Alt＋クリックでも同じです）。'}</li>
+      <li><b>見る：</b>${TOUCH ? '1本指でなぞると回転、2本指で拡大・縮小と移動です。' : '右ドラッグで回転、Shift＋右ドラッグで移動、ホイールで拡大・縮小です。トラックパッドは、2本指で上下になぞるかピンチで拡大・縮小、左右になぞると回転します。'}</li>
+      <li>3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : '数字キー <b>1〜4</b> でブロックの種類、Rキーで棒の向きを切り替えられます。'}</li>
+      <li>3マス以上の高さに積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。床は下の階の天井を兼ねます。</li>
+      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも半分ずつ削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
+      <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li></ul>`, `<h3>How to use Build</h3><ul>
+      <li><b>Place:</b> choose a block, then ${TOUCH ? 'tap' : 'click'} the ground or the face of a block.</li>
+      <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.'}</li>
+      <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
+      <li><b>Look around:</b> ${TOUCH ? 'one finger orbits, two fingers zoom and pan.' : 'right-drag orbits, Shift+right-drag pans, the wheel zooms. On a trackpad, pinch or swipe up/down with two fingers to zoom, sideways to orbit.'}</li>
+      <li>Set the direction of the 3×1×1 bar with “Bar direction”.${TOUCH ? '' : ' Keys <b>1–4</b> choose the block, R turns the bar.'}</li>
+      <li>From three cells up, “Storeys” appears: one tall room, or a floor every 3 cells. That floor is also the ceiling below.</li>
+      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Where panels overlap, an upright plane divides the overlap and both are trimmed by half; “New panels” over the 3D view opens the drawings.</li>
+      <li>“DXF” exports the shown form full size (mm).</li></ul>`),
+    remove: () => T(`<h3>パネルを外す</h3><ul>
+      <li>オンにして、外したいパネルを${TOUCH ? 'タップ' : 'クリック'}すると、1枚ずつ外せます。「戻る」で1枚ずつ戻せます。</li>
+      <li>オフにすると、形を${TOUCH ? 'タップ' : 'クリック'}してブロック表示に戻れます。</li>
+      <li>地面に接しているパネルをすべて外すことはできません。</li>
+      <li>保存すると、外した状態も記録されます。</li></ul>`, `<h3>Taking panels out</h3><ul>
+      <li>Turn this on and ${TOUCH ? 'tap' : 'click'} panels to take them out one by one. “Undo” puts them back.</li>
+      <li>Turn it off, then ${TOUCH ? 'tap' : 'click'} the form to go back to blocks.</li>
+      <li>You cannot take out every panel that touches the ground.</li>
+      <li>Saving keeps the panels taken out.</li></ul>`),
+  };
   let helpFor = null;
   function openHelp(btn) {
     const HL = LANG === 'en' ? HELP_EN : HELP, key = btn.dataset.help;
     const f = key === 'order' ? (LANG === 'en' ? HELP_EN.order : HELP_ORDER_JA)
       : key === 'model' ? () => `<p class="help-now">${esc(shindoInfo.textContent)}</p>` + HL.model() + HL.shindo() + HL.records() + HL.grades()
-      : HL[key];
+      : DESIGN && DESIGN_HELP[key] ? DESIGN_HELP[key] : HL[key];
     if (!f) return;
     if (helpFor === btn && !helpPop.hidden) { closeHelp(); return; }
     helpBody.innerHTML = f(); helpPop.hidden = false; helpFor = btn; btn.setAttribute('aria-expanded', 'true');

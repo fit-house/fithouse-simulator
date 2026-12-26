@@ -1,6 +1,6 @@
 {
-  "name": "FitHouse モジュール設計",
-  "short_name": "FitHouse 設計",
+  "name": "F.I.T",
+  "short_name": "F.I.T",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",
@@ -8,7 +8,7 @@
     "fullscreen",
     "standalone"
   ],
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#f5f3f8",
   "theme_color": "#f5f3f8",
   "icons": [

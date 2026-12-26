@@ -2191,14 +2191,21 @@
   }
   const tapTol = e => DESIGN && e.pointerType === 'touch' ? 10 : 6;      // px a pointer may wander and still count as a tap
   const HOLD_MS = 380;
+  var hold = null;                                                       // the press being watched: { at, t: time of the touch itself }
   var mv = null, holdTimer = null;                                       // mv: the module being moved
   const moveMat = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.78 });
   const moveMats = { ok: moveMat(0x6f9cf0), ng: moveMat(0xf0694c), overlap: moveMat(0xf4cd4e), checking: moveMat(0xd8c3a5), unknown: moveMat(0xc4bfcb) };
   function armHold(e) {
-    clearTimeout(holdTimer);
+    clearTimeout(holdTimer); hold = null;
     if (!DESIGN || state.mode !== 'create' || e.button !== 0 || e.shiftKey || e.altKey || custom.removeMode) return;
     const at = { x: e.clientX, y: e.clientY, pid: e.pointerId };
-    holdTimer = setTimeout(() => { if (isDragging && !dragMoved && !multiTouch) startMove(at); }, HOLD_MS);
+    hold = { at, t: e.timeStamp };
+    holdTimer = setTimeout(() => { hold = null; if (isDragging && !dragMoved && !multiTouch) startMove(at); }, HOLD_MS);
+  }
+  // On a busy device the timer comes late, after the finger has already moved on: go by the times of the touches themselves
+  function lateHold(e) {
+    if (!hold || mv || dragMoved || multiTouch || e.pointerId !== hold.at.pid || e.timeStamp - hold.t < HOLD_MS) return;
+    clearTimeout(holdTimer); const at = hold.at; hold = null; startMove(at);
   }
   function startMove(at) {
     if (!blockGroup) return;
@@ -2622,11 +2629,11 @@
     glide = null;
     if (e.pointerType === 'touch') {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touchPts.size >= 2) { clearTimeout(holdTimer); if (mv) endMove(false); pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
+      if (touchPts.size >= 2) { clearTimeout(holdTimer); hold = null; if (mv) endMove(false); pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
     }
     dragBtn = e.button; dragMoved = false; zooming = !e.shiftKey && (e.button === 1 || (e.button === 2 && (e.ctrlKey || e.metaKey))); panning = !zooming && e.shiftKey; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } armHold(e); });
   canvas.addEventListener('pointermove', e => {
-    lastHoverEv = e;
+    lastHoverEv = e; if (isDragging) lateHold(e);
     if (mv) { if (touchPts.has(e.pointerId)) touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (e.pointerId === mv.pid) moveTo(e.clientX, e.clientY); return; }
     if (touchPts.has(e.pointerId)) {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2639,7 +2646,7 @@
     }
     if (!isDragging) { if (e.pointerType !== 'touch') updateGhost(e); return; }
     const tol = tapTol(e);
-    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) >= tol) { dragMoved = true; clearTimeout(holdTimer); }
+    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) >= tol) { dragMoved = true; clearTimeout(holdTimer); hold = null; }
     else if (DESIGN && !dragMoved) return;                      // a finger is never quite still: the view stays put until it really moves
     const dx = e.clientX - lastPointer.x, dy = e.clientY - lastPointer.y; lastPointer = { x: e.clientX, y: e.clientY };
     if (zooming) zoomAt(Math.exp(dy * 0.005), pointerDownPos.x, pointerDownPos.y);
@@ -2648,7 +2655,7 @@
     if (ghostMesh) ghostMesh.visible = false;
   });
   canvas.addEventListener('pointerup', e => {
-    clearTimeout(holdTimer);
+    if (isDragging) lateHold(e); clearTimeout(holdTimer); hold = null;
     if (mv && e.pointerId === mv.pid) {
       const r = canvas.getBoundingClientRect(), inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
       touchPts.delete(e.pointerId); isDragging = false; panning = false; zooming = false; endMove(inside); return;
@@ -2666,7 +2673,7 @@
       stopShake(); placeAt(e, true); updateGhost(e);
     }
   });
-  canvas.addEventListener('pointercancel', e => { clearTimeout(holdTimer); if (mv && e.pointerId === mv.pid) endMove(false); touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; zooming = false; if (ghostMesh) ghostMesh.visible = false; });
+  canvas.addEventListener('pointercancel', e => { clearTimeout(holdTimer); hold = null; if (mv && e.pointerId === mv.pid) endMove(false); touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; zooming = false; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
   canvas.addEventListener('contextmenu', e => e.preventDefault());   // the right button orbits; a right click is handled on pointerup
   // Wheel: turning a wheel always zooms about the cursor (a smooth-scrolling mouse looks like a trackpad, so the kind is not guessed).

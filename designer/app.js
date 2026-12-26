@@ -1935,7 +1935,7 @@
     updateTileBtn(); updateStoreyUI();
     if (msg) { createStatus.textContent = msg; return; }
     const nb = custom.bodies.filter(b => b.cubes.size).length;
-    if (!nb) { createStatus.textContent = T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.'); return; }
+    if (!nb) { createStatus.textContent = (DESIGN && TOUCH ? T('まだブロックがありません。地面をタップしてください。', 'No blocks yet. Tap the ground to start.') : T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.')); return; }
     if (custom.tiled) {
       const nO = A && A.overlapCells ? A.overlapCells.length : 0, nSh = (shownParts() || []).filter(p => p[13] === 1).length;
       const plan = nO ? curPlan() : null, nT = plan ? plan.types.length : 0, nP = plan ? plan.types.reduce((a, t) => a + t.parts.length, 0) : 0;
@@ -2735,7 +2735,7 @@
   }
   function updatePhoneUI() {
     document.documentElement.classList.toggle('mode-create', state.mode === 'create');
-    if (DESIGN) { if (DOCK.matches && stageActions.parentElement !== (state.mode === 'create' ? $('createPanelBody') : document.querySelector('.workbench > .panel'))) placeNodes(); updateDesignUI(); if (window.__fsSync && TOUCH) window.__fsSync(); return; }
+    if (DESIGN) { if (DOCK.matches && stageActions.parentElement !== (state.mode === 'create' ? $('createPanelBody') : document.querySelector('.workbench > .panel'))) placeNodes(); updateDesignUI(); if (window.__stageSync) window.__stageSync(); return; }
     if (!PHONE) return;
     $('phoneHint').textContent = state.mode === 'create' && !custom.tiled ? T('タップで積む・取る · ピンチで拡大', 'Tap to add or remove · pinch to zoom')
       : T('指で回転 · ピンチで拡大', 'Drag to orbit · pinch to zoom');
@@ -2785,7 +2785,32 @@
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('webkitfullscreenchange', sync);
     window.__fsSync = sync;
+    if (DESIGN) initStageOnly({ fsEl, canFs: () => canFs() && !isIOS });
   })();
+  // Design edition: the 3D view alone on the whole screen. Every bar and panel goes; placing, moving and turning work as before.
+  // On iPhone and iPad only the page is rearranged: there, the browser's own full screen ends at a downward swipe, which is also how one turns the view.
+  function initStageOnly({ fsEl, canFs }) {
+    const de = document.documentElement, b = document.createElement('button'); b.id = 'stageFsBtn'; b.className = 'tool-pill stage-fs';
+    $('fsBtn').querySelectorAll('svg').forEach(v => b.appendChild(v.cloneNode(true)));
+    const label = document.createElement('span'); b.appendChild(label); stageWrap.appendChild(b);
+    let on = false, viaBrowser = false;
+    const sync = () => { const l = on ? T('全画面を終了', 'Exit full screen') : T('全画面表示', 'Full screen'); label.textContent = l; b.title = l; b.setAttribute('aria-label', l); b.setAttribute('aria-pressed', String(on)); };
+    const set = v => {
+      if (on === v) return; on = v; if (on) { closeHelp(); $('panelPop').hidden = true; $('panelBtn').setAttribute('aria-expanded', 'false'); }
+      de.classList.toggle('stage-only', on); sync(); resizeViewport(); requestAnimationFrame(keepInView);
+    };
+    b.addEventListener('click', async () => {
+      const v = !on; set(v); b.blur();
+      try {
+        if (v && canFs() && !fsEl()) { await (de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen()); viaBrowser = true; if (!on) await (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
+        else if (!v && fsEl()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } catch (e) { /* refused: the page itself is still all 3D view */ }
+    });
+    const left = () => { if (fsEl()) viaBrowser = true; else if (viaBrowser) { viaBrowser = false; set(false); } };
+    document.addEventListener('fullscreenchange', left); document.addEventListener('webkitfullscreenchange', left);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && on && !mv && !fsEl()) set(false); }, true);
+    window.__stageSync = sync; sync();
+  }
   modeGalleryBtn.addEventListener('click', () => { if (state.mode !== 'gallery') enterGallery(); });
   modeCreateBtn.addEventListener('click', () => { if (state.mode !== 'create') enterCreate(false); });
   const setBrush = br => {
@@ -3070,7 +3095,7 @@
       <li>3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : '数字キー <b>1〜4</b> でブロックの種類、Rキーで棒の向きを切り替えられます。'}</li>
       <li>3マス以上の高さに積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。床は下の階の天井を兼ねます。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも半分ずつ削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
-      <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li></ul>`, `<h3>How to use Build</h3><ul>
+      <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、ほかの表示がすべて消えます。置く・動かす・回す操作は同じです。もう一度押すと戻ります。</li></ul>`, `<h3>How to use Build</h3><ul>
       <li><b>Place:</b> choose a block, then ${TOUCH ? 'tap' : 'click'} the ground or the face of a block.</li>
       <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.'}</li>
       <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
@@ -3078,7 +3103,7 @@
       <li>Set the direction of the 3×1×1 bar with “Bar direction”.${TOUCH ? '' : ' Keys <b>1–4</b> choose the block, R turns the bar.'}</li>
       <li>From three cells up, “Storeys” appears: one tall room, or a floor every 3 cells. That floor is also the ceiling below.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Where panels overlap, an upright plane divides the overlap and both are trimmed by half; “New panels” over the 3D view opens the drawings.</li>
-      <li>“DXF” exports the shown form full size (mm).</li></ul>`),
+      <li>“DXF” exports the shown form full size (mm).</li><li><b>3D view only:</b> “Full screen” in the corner of the 3D view hides every panel. Placing, moving and turning work the same. Press it again to go back.</li></ul>`),
     remove: () => T(`<h3>パネルを外す</h3><ul>
       <li>オンにして、外したいパネルを${TOUCH ? 'タップ' : 'クリック'}すると、1枚ずつ外せます。「戻る」で1枚ずつ戻せます。</li>
       <li>オフにすると、形を${TOUCH ? 'タップ' : 'クリック'}してブロック表示に戻れます。</li>

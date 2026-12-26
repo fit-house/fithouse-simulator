@@ -1213,8 +1213,18 @@
   html.design.touch { -webkit-tap-highlight-color: transparent; }
   html.design.touch button { touch-action: manipulation; }
   html.design.touch input { font-size: 16px; }                     /* smaller text makes iPhone zoom into the field */
-  html.design.touch #fsBtn { display: inline-flex !important; width: 44px; padding: 0; justify-content: center; }
-  html.design.touch.standalone #fsBtn { display: none !important; }
+  html.design #fsBtn { display: none !important; }                 /* its place is over the 3D view */
+  html.design .stage-fs { position: absolute; right: 14px; bottom: 78px; z-index: 7; }
+  html.design.touch .stage-fs { bottom: 86px; }
+  html.design .stage-fs .fs-off, html.design .stage-fs[aria-pressed="true"] .fs-on { display: none; }
+  html.design .stage-fs[aria-pressed="true"] .fs-off { display: block; }
+  /* the 3D view alone */
+  html.design.stage-only body { padding: 0; }
+  html.design.stage-only .topbar, html.design.stage-only .workbench > .panel, html.design.stage-only .panel-pop, html.design.stage-only .stage-hud-top,
+  html.design.stage-only .build-order-bar, html.design.stage-only .build-step-info:not(.move-hint) { display: none !important; }
+  html.design.stage-only .stage-wrap { position: fixed; inset: 0; z-index: 40; border: 0; border-radius: 0; }
+  html.design.stage-only .stage-fs { right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
+  html.design.stage-only .move-hint { top: max(14px, env(safe-area-inset-top)); bottom: auto; }
   html.design .move-hint { z-index: 6; background: var(--ink-primary); color: #fff; pointer-events: none; white-space: nowrap; }
   html.design .remove-chip { justify-content: center; }
   html.design:not(.touch) .remove-chip { display: none; }
@@ -1261,6 +1271,10 @@
     html.design .section-bar .tool-pill { padding: 0 10px; font-size: 12px; }
     html.design .build-step-info { max-width: calc(100% - 16px); }
     html.design .move-hint { top: 8px; bottom: auto; left: 8px; transform: none; }
+    html.design.touch .stage-fs, html.design .stage-fs { right: auto; left: 8px; bottom: 76px; width: 44px; height: 44px; padding: 0; justify-content: center; gap: 0; } html.design .stage-fs span { display: none; }
+    html.design .stage-fs svg { width: 20px; height: 20px; }
+    html.design.stage-only .stage-fs { right: auto; left: max(8px, env(safe-area-inset-left)); bottom: max(8px, env(safe-area-inset-bottom)); }
+    html.design .build-step-info:not(.move-hint) { max-width: calc(100% - 120px); }
     html.design .cut-dlg { padding: 8px; }
     html.design .cd-card { padding: 16px; } html.design .cd-type { padding: 12px; }
     html.design .cd-type th, html.design .cd-type td { white-space: normal; font-size: 11px; padding-left: 0; padding-right: 6px; }
@@ -1363,6 +1377,7 @@
     html.design.touch .history-btns .tool-pill, html.design.touch .stage-tools .tool-pill { width: 40px; height: 40px; min-height: 40px; }
     html.design .build-order-bar, html.design.touch .build-order-bar { height: 48px; }
     html.design .build-step-info { bottom: 62px; }
+    html.design.touch:not(.stage-only) .stage-fs { bottom: 62px; }
   }
 </style>
 </head>
@@ -1758,6 +1773,6 @@
 <script src="engine.js?v=7c733afd29"></script>
 <script src="order.js?v=cbf9dc50d5"></script>
 <script src="dyn.js?v=e6f420ad68"></script>
-<script src="app.js?v=de217350c2"></script>
+<script src="app.js?v=f4d112a263"></script>
 </body>
 </html>

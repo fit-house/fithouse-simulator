@@ -2625,8 +2625,12 @@
     orbit.radius = r1;
   }
   const pinchState = () => { const [a, b] = [...touchPts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  // While a finger or button is down the dock keeps its height: its text changes when a check finishes, and the 3D view (and with it
+  // the point under the finger) would shift in the middle of a move
+  function lockDock(on) { if (!DESIGN) return; const d = document.querySelector('.workbench > .panel'); d.style.height = on && DOCK.matches ? d.getBoundingClientRect().height + 'px' : ''; }
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, () => { if (!touchPts.size) lockDock(false); });
   canvas.addEventListener('pointerdown', e => {
-    glide = null;
+    glide = null; if (!isDragging && !touchPts.size) lockDock(true);
     if (e.pointerType === 'touch') {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2) { clearTimeout(holdTimer); hold = null; if (mv) endMove(false); pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }

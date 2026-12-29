@@ -2098,8 +2098,15 @@
     checking: ghostMat, unknown: ghostMat };
   // the shape after the click: blue = exact layout, yellow = one shell only with overlapping corners, red = impossible
   let hoverCtx = null;
+  // the cells a click fills. Nothing goes below the ground: beside a block the module stands on the ground whole instead of losing its lowest
+  // level; under a floating block it must fit whole into the gap
+  function cellsToAdd(pk) {
+    const cells = brushCells(pk.add, pk.normal), low = Math.min(...cells.map(c => c[2]));
+    if (low >= 0) return cells;
+    return pk.normal && pk.normal[2] < 0 ? [] : cells.map(c => [c[0], c[1], c[2] - low]);
+  }
   function hoverPlan(pk) {
-    const cells = brushCells(pk.add, pk.normal).filter(c => c[2] >= 0);
+    const cells = cellsToAdd(pk);
     const after = new Set(pk.body >= 0 ? custom.bodies[pk.body].cubes : []); cells.forEach(c => after.add(k3(c)));
     return { cells, after: hoverStatus(after) };
   }
@@ -2214,8 +2221,8 @@
       for (const c of toDel) b.cubes.delete(k3(c));
       b.base = null; custom.active = pk.hitBody;
     } else {
-      const cells = brushCells(pk.add, pk.normal).filter(c => c[2] >= 0);
-      if (!cells.length) return;
+      const cells = cellsToAdd(pk);
+      if (!cells.length) { refreshCreateStatus(T('地面より下には置けません。', 'Blocks cannot go below the ground.')); return; }
       if (pk.body >= 0 && cells.every(c => custom.bodies[pk.body].cubes.has(k3(c)))) return;
       pushHistory();
       let bi = pk.body;
@@ -2494,6 +2501,12 @@
     } else if (src.parts) {
       custom.bodies = FH.partsToBodies(src.parts).map(b => ({ cubes: new Set(b.cubes.map(k3)), off: b.off, locked: true, base: b.parts }));
     } else custom.bodies = [];
+    const low = Math.min(0, ...custom.bodies.flatMap(b => [...b.cubes].map(k => +k.split(',')[2])));
+    if (low < 0) {                 // a form stored partly below the ground is lifted onto it
+      const up = p => { const q = p.slice(); q[8] -= 6 * low; return q; }, upKey = k => { const c = k.split(',').map(Number); c[2] -= low; return k3(c); };
+      return openEditor(Object.assign({}, src, { parts: src.parts && src.parts.slice(0, src.parts.length - removedParts.length).map(up), removedParts: removedParts.map(up),
+        bodies: src.bodies && src.bodies.map(b => Object.assign({}, b, { cubes: b.cubes.map(c => [c[0], c[1], c[2] - low]), mods: Array.isArray(b.mods) ? b.mods.map(m => String(m).split(';').map(upKey).join(';')) : b.mods })) }));
+    }
     custom.bodies.forEach(b => { if (b.base) b.baseKey = custom.floors + '|' + cubesKey(b); });
     custom.bodies.forEach(seedOverlapCache);
     custom.tiled = src.parts && custom.bodies.every(b => b.base) ? src.parts.slice() : null;

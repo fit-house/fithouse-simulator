@@ -11,7 +11,7 @@
   }
   const T = (ja, en) => LANG === 'en' ? en : ja;
   const DESIGN = document.documentElement.classList.contains('design');   // design edition: forms, panel layout and assembly only (no earthquake simulation)
-  if (DESIGN) { const bs = document.querySelector('.brand-sub'); if (bs) bs.remove(); ['.brand-mark', '.brand-sep'].forEach(q => { const e = document.querySelector(q); if (e) e.remove(); }); const bn = document.querySelector('.brand-name'); if (bn) bn.textContent = 'F.I.T'; }
+  if (DESIGN) { const bs = document.querySelector('.brand-sub'); if (bs) bs.remove(); ['.brand-mark', '.brand-sep'].forEach(q => { const e = document.querySelector(q); if (e) e.remove(); }); const bn = document.querySelector('.brand-name'); if (bn) bn.innerHTML = 'F.I.T <small>simulator</small>'; }
   const TOUCH = document.documentElement.classList.contains('touch');     // design edition on a touch screen
   D.dynPrecomputed = D.dynPrecomputed || ['760_120'];
   const $ = id => document.getElementById(id);
@@ -377,6 +377,7 @@
     };
     return m;
   }
+  const GROUND = { a: '#dcebdc', b: '#c9dfca', line: '#6f8f74', x: '#eb4721', y: '#2f8f4e' };
   function initThree() {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -393,10 +394,69 @@
     planeGround = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.14 }));
     planeGround.rotation.x = -Math.PI / 2; planeGround.receiveShadow = true; scene.add(planeGround);
     assemblyGroup = new THREE.Group(); scene.add(assemblyGroup);
+    if (DESIGN) initGround();
     raycaster = new THREE.Raycaster();
     resizeViewport(); animate();
   }
+  // Design edition: a coloured ground whose cells are the cells of the blocks. Fields of 3×3 cells (one module) alternate in tone,
+  // the X axis is red and the Y axis green as in CAD software. Seen from below only the lines are drawn, so the form stays visible.
+  let ground = null;
+  function initGround() {
+    const c = h => new THREE.Color(h), mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, extensions: { derivatives: true },
+      uniforms: { uO: { value: new THREE.Vector2() }, uC: { value: new THREE.Vector2() }, uA: { value: 0.76 }, uR: { value: 20 }, uPx: { value: 1 },
+        cA: { value: c(GROUND.a) }, cB: { value: c(GROUND.b) }, cL: { value: c(GROUND.line) }, cX: { value: c(GROUND.x) }, cY: { value: c(GROUND.y) } },
+      vertexShader: 'varying vec2 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: `
+  varying vec2 vW; uniform vec2 uO, uC; uniform float uA, uR, uPx; uniform vec3 cA, cB, cL, cX, cY;
+  float ln(float d, float f, float w) { return 1.0 - smoothstep(w * 0.5 - 0.5, w * 0.5 + 0.5, d / f); }
+  float near(float v) { return abs(fract(v - 0.5) - 0.5); }
+  void main() {
+    vec2 g = vec2(vW.x - uO.x, uO.y - vW.y) / uA, f = max(fwidth(g), vec2(1e-5));      // in cells, from the origin
+    float dense = max(f.x, f.y);
+    vec2 h = g / 3.0, fh = f / 3.0;
+    vec2 q = fract(h * 0.5); vec2 t = vec2(q.x < 0.5 ? min(q.x, 0.5 - q.x) : -min(q.x - 0.5, 1.0 - q.x), q.y < 0.5 ? min(q.y, 0.5 - q.y) : -min(q.y - 0.5, 1.0 - q.y)) * 2.0;
+    vec2 k = clamp(t / fh, -1.0, 1.0);                                                 // softened edge between the fields
+    float chk = 0.5 + 0.5 * k.x * k.y * (1.0 - smoothstep(0.25, 0.8, max(fh.x, fh.y)));
+    vec3 col = mix(cA, cB, chk);
+    float thin = max(ln(near(g.x), f.x, uPx), ln(near(g.y), f.y, uPx)) * (1.0 - smoothstep(0.08, 0.35, dense));
+    float bold = max(ln(near(h.x), fh.x, 1.8 * uPx), ln(near(h.y), fh.y, 1.8 * uPx)) * (1.0 - smoothstep(0.08, 0.45, max(fh.x, fh.y)));
+    float line = max(thin * 0.38, bold * 0.62);
+    float ax = ln(abs(g.y), f.y, 2.4 * uPx), ay = ln(abs(g.x), f.x, 2.4 * uPx);
+    float fade = 1.0 - smoothstep(0.25, 1.0, length(vW - uC) / uR);
+    float a = gl_FrontFacing ? 1.0 : max(line * 0.7, max(ax, ay));
+    col = mix(col, cL, line); col = mix(col, cY, ay); col = mix(col, cX, ax);
+    gl_FragColor = vec4(col, a * fade);
+  }` });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), mat); mesh.rotation.x = -Math.PI / 2; mesh.position.y = -0.003; mesh.renderOrder = -3; scene.add(mesh);
+    planeGround.renderOrder = -2; planeGround.material.opacity = 0.2; planeGround.material.depthWrite = false;
+    const letter = (ch, color) => {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128; const x = cv.getContext('2d');
+      x.fillStyle = color; x.beginPath(); x.arc(64, 64, 60, 0, Math.PI * 2); x.fill(); x.fillStyle = '#ffffff'; x.font = '700 76px Arimo, Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(ch, 64, 69);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, sizeAttenuation: false })); sp.renderOrder = -1; scene.add(sp); return sp;
+    };
+    ground = { mat, x: letter('X', GROUND.x), y: letter('Y', GROUND.y) };
+  }
+  // origin = the corner of cell 0,0 while building, the corner of the form in the gallery; the letters stand clear of the form
+  function placeGround() {
+    if (!ground) return;
+    const a = state.panel.a / 1000, t = state.panel.t / 1000, u = ground.mat.uniforms; let ox, oz, ex = 0, ey = 0;
+    if (state.mode === 'create') {
+      const b = custom.bodies[custom.active] || custom.bodies[0], o = b ? b.off : [0, 0, 0]; ox = groupShift[0] + o[0] * t; oz = groupShift[1] - o[1] * t;
+      for (const q of custom.bodies) for (const s of q.cubes) { const i = s.indexOf(','), j = s.indexOf(',', i + 1); ex = Math.max(ex, +s.slice(0, i) + 1); ey = Math.max(ey, +s.slice(i + 1, j) + 1); }
+      ex = Math.max(ex, 3); ey = Math.max(ey, 3);
+    } else { const d = (current && current.dimsMM) || [0, 0, 0]; ox = -d[0] / 2000; oz = d[1] / 2000; ex = d[0] / 1000 / a; ey = d[1] / 1000 / a; }
+    u.uO.value.set(ox, oz); u.uA.value = a;
+    const far = v => (Math.ceil(v / 3 - 0.2) * 3 + 1.5) * a;
+    ground.x.position.set(ox + far(ex), 0.02, oz); ground.y.position.set(ox, 0.02, oz - far(ey));
+  }
+  function tickGround() {       // fades out around the point one looks at; the letters keep their size on screen
+    const u = ground.mat.uniforms, k = 26 / Math.max(300, canvas.clientHeight) * 2 * Math.tan(camera.fov * Math.PI / 360);
+    u.uC.value.set(orbit.tx || 0, orbit.tz || 0); u.uR.value = Math.max(9, orbit.radius * 2.4); u.uPx.value = renderer.getPixelRatio();
+    ground.x.scale.set(k, k, 1); ground.y.scale.set(k, k, 1);
+  }
   function setGrid(extentM) {
+    if (ground) { placeGround(); return; }
     if (gridHelper) {
       scene.remove(gridHelper);
       if (gridHelper.geometry) gridHelper.geometry.dispose();
@@ -1792,7 +1852,7 @@
       }
       addIfaceGlow(b);
     });
-    assemblyGroup.add(blockGroup);
+    assemblyGroup.add(blockGroup); placeGround();
     if (state.sectionCut) applySection();
   }
   // storeys: once the layout check has run, the cells where two panels overlap when built glow pink (seen through the blocks),
@@ -2448,6 +2508,7 @@
       const cx = all.reduce((s, p) => s + p[0], 0) / all.length, cz = all.reduce((s, p) => s + p[2], 0) / all.length;
       assemblyGroup.position.set(-cx, 0, -cz); groupShift = [-cx, -cz];
     } else { assemblyGroup.position.set(0, 0, 0); groupShift = [0, 0]; }
+    placeGround();
   }
   function enterCreate(fromEditor) {
     state.mode = 'create'; stopShake(); stopBuildPlay(); hideRename(); resetConfirmDelete();
@@ -2600,7 +2661,7 @@
       const now = performance.now(); A.ovl.visible = state.cutView === 'pink' && !(Q.t && Q.t.length) && state.buildStep >= A.parts.length;
       A.ovlFill.opacity = 0.72 + 0.25 * (0.5 + 0.5 * Math.sin(now / 320));   // gentle glow
     }
-    updateCamera(); renderer.render(scene, camera);
+    updateCamera(); if (ground) tickGround(); renderer.render(scene, camera);
   }
   function resizeViewport() {
     const rect = stageWrap.getBoundingClientRect(), w = Math.max(200, Math.floor(rect.width)), h = Math.max(200, Math.floor(rect.height));
@@ -2719,7 +2780,7 @@
   const DOCK = matchMedia('(orientation: portrait) and (max-width: 1100px), (max-width: 640px)');
   function placeNodes() {        // narrow screens: view tools stand beside the thumb over the 3D view, form actions go to the dock
     const tools = $('stageTools'), top = document.querySelector('.top-tools'), dock = document.querySelector('.workbench > .panel');
-    if (COMPACT.matches) tools.append($('sectionToggleBtn'), $('resetViewBtn'));
+    if (COMPACT.matches || document.documentElement.classList.contains('stage-only')) tools.append($('sectionToggleBtn'), $('resetViewBtn'));
     else { top.insertBefore($('sectionToggleBtn'), $('langBtn')); top.appendChild($('resetViewBtn')); }
     if (DOCK.matches) (state.mode === 'create' ? $('createPanelBody') : dock).appendChild(stageActions); else document.querySelector('.stage-left').insertBefore(stageActions, cutBox);
     if (camera) resizeViewport();
@@ -2797,11 +2858,12 @@
     const de = document.documentElement, b = document.createElement('button'); b.id = 'stageFsBtn'; b.className = 'tool-pill stage-fs';
     $('fsBtn').querySelectorAll('svg').forEach(v => b.appendChild(v.cloneNode(true)));
     const label = document.createElement('span'); b.appendChild(label); stageWrap.appendChild(b);
+    const rl = document.createElement('span'); rl.className = 'reset-label'; $('resetViewBtn').appendChild(rl);      // named only where there is room: full screen on a computer
     let on = false, viaBrowser = false;
-    const sync = () => { const l = on ? T('全画面を終了', 'Exit full screen') : T('全画面表示', 'Full screen'); label.textContent = l; b.title = l; b.setAttribute('aria-label', l); b.setAttribute('aria-pressed', String(on)); };
+    const sync = () => { const l = on ? T('全画面を終了', 'Exit full screen') : T('全画面表示', 'Full screen'); label.textContent = l; b.title = l; b.setAttribute('aria-label', l); b.setAttribute('aria-pressed', String(on)); rl.textContent = T('視点リセット', 'Reset view'); };
     const set = v => {
       if (on === v) return; on = v; if (on) { closeHelp(); $('panelPop').hidden = true; $('panelBtn').setAttribute('aria-expanded', 'false'); }
-      de.classList.toggle('stage-only', on); sync(); resizeViewport(); requestAnimationFrame(keepInView);
+      de.classList.toggle('stage-only', on); placeNodes(); sync(); resizeViewport(); requestAnimationFrame(keepInView);
     };
     b.addEventListener('click', async () => {
       const v = !on; set(v); b.blur();
@@ -3099,7 +3161,7 @@
       <li>3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : '数字キー <b>1〜4</b> でブロックの種類、Rキーで棒の向きを切り替えられます。'}</li>
       <li>3マス以上の高さに積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。床は下の階の天井を兼ねます。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも半分ずつ削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
-      <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、ほかの表示がすべて消えます。置く・動かす・回す操作は同じです。もう一度押すと戻ります。</li></ul>`, `<h3>How to use Build</h3><ul>
+      <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、3Dのほかは「戻る」「進む」「視点リセット」だけになります。置く・動かす・回す操作は同じです。もう一度押すと元の画面に戻ります。</li><li><b>地面：</b>細い線が1マス、色の切り替わりが3マスです。赤い線がX方向、緑の線がY方向です。</li></ul>`, `<h3>How to use Build</h3><ul>
       <li><b>Place:</b> choose a block, then ${TOUCH ? 'tap' : 'click'} the ground or the face of a block.</li>
       <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.'}</li>
       <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
@@ -3107,7 +3169,7 @@
       <li>Set the direction of the 3×1×1 bar with “Bar direction”.${TOUCH ? '' : ' Keys <b>1–4</b> choose the block, R turns the bar.'}</li>
       <li>From three cells up, “Storeys” appears: one tall room, or a floor every 3 cells. That floor is also the ceiling below.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Where panels overlap, an upright plane divides the overlap and both are trimmed by half; “New panels” over the 3D view opens the drawings.</li>
-      <li>“DXF” exports the shown form full size (mm).</li><li><b>3D view only:</b> “Full screen” in the corner of the 3D view hides every panel. Placing, moving and turning work the same. Press it again to go back.</li></ul>`),
+      <li>“DXF” exports the shown form full size (mm).</li><li><b>3D view only:</b> press “Full screen” in the corner of the 3D view. Only the 3D view with Undo, Redo and Reset view stays; placing, moving and turning work as before. Press it again to return.</li><li><b>Ground:</b> a thin line marks one cell, a change of tone three cells. The red line is the X direction, the green line the Y direction.</li></ul>`),
     remove: () => T(`<h3>パネルを外す</h3><ul>
       <li>オンにして、外したいパネルを${TOUCH ? 'タップ' : 'クリック'}すると、1枚ずつ外せます。「戻る」で1枚ずつ戻せます。</li>
       <li>オフにすると、形を${TOUCH ? 'タップ' : 'クリック'}してブロック表示に戻れます。</li>

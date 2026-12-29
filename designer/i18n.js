@@ -175,7 +175,7 @@
       } else t.el.setAttribute(t.a, v);
     }
     document.documentElement.lang = lang;
-    document.title = document.documentElement.classList.contains('design') ? 'F.I.T' : lang === 'en' ? 'FitHouse Structural Simulator' : 'FitHouse 構造シミュレーター';
+    document.title = document.documentElement.classList.contains('design') ? 'F.I.T simulator' : lang === 'en' ? 'FitHouse Structural Simulator' : 'FitHouse 構造シミュレーター';
   }
   window.FH_I18N = { apply, EN };
 })();

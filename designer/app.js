@@ -1782,6 +1782,7 @@
         data.removedParts = obj.removedParts.map(keepPart);
       if (obj.floors > 1 && obj.floors <= 3) data.floors = Math.round(obj.floors);
       const r = await Store.save(null, data);
+      if (DESIGN && state.mode !== 'gallery') enterGallery();      // read while building: shown in the gallery, the blocks are kept
       await selectForm({ kind: 'saved', id: r.id, owner: r.owner });
     } catch (e) {
       verdictText.textContent = T('読み込めませんでした：', 'Could not import: ') + (e && e.message || e);
@@ -3245,7 +3246,8 @@
   });
   buildGallery();
   const hash = safeHash();
-  selectForm(firstForm());
+  if (DESIGN) { if (!hash || hash.startsWith('create')) enterCreate(false); else enterGallery(); }      // opens on Build; a link to a form (#S4) opens that form
+  else selectForm(firstForm());
   Store.init();
   if (hash.startsWith('create')) { enterCreate(false); if (hash === 'create-tile') runTiling().then(updateSaveBtn); }
 })();

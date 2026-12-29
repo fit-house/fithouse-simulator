@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja" class="design">
+<html lang="ja" class="design mode-create">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -1398,8 +1398,8 @@
     <div class="brand"><span class="brand-name">F.I.T <small>simulator</small></span></div>
 
     <div class="seg-tray" role="tablist" aria-label="モード切替">
-      <button class="seg-btn active" id="modeGalleryBtn" role="tab" aria-selected="true">ギャラリー</button>
-      <button class="seg-btn" id="modeCreateBtn" role="tab" aria-selected="false">つくる</button>
+      <button class="seg-btn" id="modeGalleryBtn" role="tab" aria-selected="false">ギャラリー</button>
+      <button class="seg-btn active" id="modeCreateBtn" role="tab" aria-selected="true">つくる</button>
     </div>
 
     <div class="top-tools">
@@ -1482,7 +1482,7 @@
     <!-- Left Panel: Gallery / Create Mode -->
     <aside class="panel">
       <div class="panel-head">
-        <h2 class="panel-title" id="leftPanelTitle">形のギャラリー</h2>
+        <h2 class="panel-title" id="leftPanelTitle">自分でつくる</h2>
         <div class="panel-head-actions">
           <button class="tool-pill" id="importFormBtn" title="JSONファイルから形を読み込む">JSON読込</button>
           <span class="panel-badge" id="leftPanelBadge">12 FORMS</span>
@@ -1491,10 +1491,10 @@
       <input type="file" id="importFileInput" accept=".json,application/json" hidden>
 
       <!-- Gallery List (filled from data) -->
-      <div class="gallery-list" id="galleryList"></div>
+      <div class="gallery-list" id="galleryList" style="display:none"></div>
 
       <!-- Create Mode Controls -->
-      <div class="create-panel-body" id="createPanelBody">
+      <div class="create-panel-body visible" id="createPanelBody">
         <div class="tool-toggle-stack phone-only">
           <button class="mode-chip active-add" id="touchAddChip" aria-pressed="true">積む</button>
           <button class="mode-chip" id="touchRemChip" aria-pressed="false">取る</button>
@@ -1783,6 +1783,6 @@
 <script src="engine.js?v=7c733afd29"></script>
 <script src="order.js?v=cbf9dc50d5"></script>
 <script src="dyn.js?v=e6f420ad68"></script>
-<script src="app.js?v=15f79ec239"></script>
+<script src="app.js?v=429f954d55"></script>
 </body>
 </html>

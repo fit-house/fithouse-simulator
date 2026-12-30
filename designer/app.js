@@ -46,7 +46,7 @@
   // ------------------------------------------------------------------ state
   const state = {
     mode: 'gallery', sel: null,
-    direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, mag: 1,
+    direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, slabDir: 2, mag: 1,
     levelOff: false, sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: !DESIGN, buildStep: 0, playingBuild: false,
     shaking: false, cutView: 'pink', cutType: -1, shakeTime: 0, collapsed: false, brush: '3', snap3: false,
     panel: { a: 760, t: 120 },
@@ -212,8 +212,8 @@
       return T('この表示環境では計算エンジン（WebAssembly）を読み込めませんでした。フォルダ版（起動.command）で開くと計算できます。', 'The calculation engine (WebAssembly) could not be loaded in this viewer. Open the folder version (起動.command) to run calculations.');
     return m;
   }
-  // '#m1': panels that overlap are trimmed on both sides (FH.cutPlan); results saved for the older one-sided notch no longer match
-  const partsSig = parts => { let h = 0; const s = JSON.stringify(parts); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return parts.length + ':' + h + (FH.cutPlan(parts) ? '#m1' : ''); };
+  // '#m2': panels that overlap are both trimmed, shared out so that no thin place is left (FH.cutPlan); results saved for older cuts (one-sided, or halves) no longer match
+  const partsSig = parts => { let h = 0; const s = JSON.stringify(parts); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return parts.length + ':' + h + (FH.cutPlan(parts) ? '#m2' : ''); };
 
   // ------------------------------------------------------------------ three.js scene
   let scene, camera, renderer, assemblyGroup, gridHelper, raycaster, planeGround, dirLight;
@@ -661,7 +661,7 @@
       return;
     }
     cutBox.innerHTML = `<div class="ct-head"><span class="field-label">${T('新しく必要なパネル', 'New panels needed')}</span><b>${T(`${plan.types.length}種類・${nt}枚`, `${plan.types.length} type${plan.types.length > 1 ? 's' : ''}, ${nt} panels`)}</b></div>`
-      + `<p class="ct-lead">${T(`重なる所は、垂直の面で切り分け、重なる2枚を半分ずつ削って組みます。残りの${n - nt}枚は標準のパネルのままです。`, `Where two panels overlap, the overlap is divided by an upright plane and both are trimmed by half. The other ${n - nt} panels stay standard.`)}</p>`
+      + `<p class="ct-lead">${T(`重なる所は、垂直の面で切り分け、重なる2枚を両方とも削って組みます。細い所や薄い所が残らないように、削る場所を2枚に振り分けています。残りの${n - nt}枚は標準のパネルのままです。`, `Where two panels overlap, the overlap is divided by upright planes and both are trimmed, shared out so that no thin or narrow piece is left. The other ${n - nt} panels stay standard.`)}</p>`
       + `<div class="seg-tray ct-seg" role="group"><button class="seg-btn${state.cutView === 'pink' ? ' active' : ''}" data-cv="pink" aria-pressed="${state.cutView === 'pink'}">${T('重なる所', 'Overlaps')}</button><button class="seg-btn${state.cutView === 'cut' ? ' active' : ''}" data-cv="cut" aria-pressed="${state.cutView === 'cut'}">${T('削った形', 'Trimmed')}</button></div>`
       + plan.types.map((t, i) => { const R = FH.trimRects(t.keep);
         return `<button class="ct-card${state.cutView === 'cut' && state.cutType === i ? ' active' : ''}" data-ct="${i}" aria-pressed="${state.cutView === 'cut' && state.cutType === i}" title="${esc(T('押すと、この型のパネルだけを3Dで色付けします', 'Press to colour only the panels of this type in 3D'))}"><span class="ct-row">${typeBadge(i)}<b>${T(`型${typeName(i)}`, `Type ${typeName(i)}`)}</b><span class="ct-sub">${esc(typeRole(t, A.parts))}</span><span class="ct-n">${T(`${R.length}か所`, `${R.length} cut${R.length > 1 ? 's' : ''}`)}</span></span>${typeSVG(t, i, false)}</button>`; }).join('')
@@ -676,12 +676,14 @@
   let cutDlgFrom = null;
   function fillCutDlg() {
     const plan = curPlan(); if (!plan) return;
-    const X = h => Math.round(FH.halfX(metric, h, 0) * 10) / 10, [sw, sl, st] = metric.panel;
+    const X = h => Math.round(FH.halfX(metric, h, 0) * 10) / 10, [sw, sl, st] = metric.panel, half = plan.types.some(t => FH.trimRects(t.keep).some(r => r.w !== 2));
+    // strength of the weakest finger a type is left with, against the narrowest finger of a standard panel (FM table in engine.js)
+    const strong = t => { const s = t.left && t.left.fingers.length ? Math.min(...t.left.fingers) : 0; return s ? `<p class="cd-str">${s >= 1 ? T('削ったあとに残る突起の強さ（計算値）：標準のいちばん細い突起と同じか、それ以上', 'Strength of the fingers left after the cuts (calculated): as strong as the narrowest standard finger, or stronger') : T(`削ったあとに残る突起の強さ（計算値）：いちばん弱い所で、標準のいちばん細い突起の約${Math.round(s * 100)}%`, `Strength of the fingers left after the cuts (calculated): the weakest has about ${Math.round(s * 100)}% of the narrowest standard finger`)}</p>` : ''; };
     cutDlg.setAttribute('aria-label', T('新しく必要なパネルの図面', 'Drawings of the new panels'));
     cutDlg.innerHTML = `<div class="cd-card"><button class="help-close" aria-label="${T('閉じる', 'Close')}">×</button><h3>${T('新しく必要なパネルの図面', 'Drawings of the new panels')}</h3>`
-      + `<p>${T(`標準のパネル（${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)}mm）から、ピンクの所を削り落とします。斜線の所は、厚さの半分（${fmtD(st / 2)}mm）だけを削ります。位置は、図の左上の角から測った長さです（mm）。`, `Cut the pink areas off a standard panel (${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)} mm). Hatched areas are cut to half the thickness only (${fmtD(st / 2)} mm). Positions are measured from the top left corner of the drawing (mm).`)}</p>`
+      + `<p>${T(`標準のパネル（${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)}mm）から、ピンクの所を削り落とします。${half ? `斜線の所は、厚さの半分（${fmtD(st / 2)}mm）だけを削ります。` : ''}位置は、図の左上の角から測った長さです（mm）。`, `Cut the pink areas off a standard panel (${fmtD(sw)}×${fmtD(sl)}×${fmtD(st)} mm). ${half ? `Hatched areas are cut to half the thickness only (${fmtD(st / 2)} mm). ` : ''}Positions are measured from the top left corner of the drawing (mm).`)}</p>`
       + plan.types.map((t, i) => `<section class="cd-type"><h4>${typeBadge(i)}${T(`型${typeName(i)}`, `Type ${typeName(i)}`)}<span>${esc(typeRole(t, A.parts))}</span>${DESIGN ? `<button class="tool-pill cd-show" data-show="${i}">${T('3Dで見る', 'Show in 3D')}</button>` : ''}</h4><div class="cd-draw">${typeSVG(t, i, true)}</div><div class="cd-tab"><table><tr><th>${T('番号', 'No.')}</th><th>${T('横の位置', 'Across')}</th><th>${T('縦の位置', 'Down')}</th><th>${T('削る大きさ（横×縦）', 'Size (across × down)')}</th><th>${T('深さ', 'Depth')}</th></tr>`
-        + FH.trimRects(t.keep).map((r, n) => `<tr><td>${n + 1}</td><td>${X(r.v0)}–${X(r.v1)}</td><td>${X(r.u0)}–${X(r.u1)}</td><td>${fmtD(X(r.v1) - X(r.v0))}×${fmtD(X(r.u1) - X(r.u0))}</td><td>${r.w === 2 ? T(`全部（${fmtD(st)}）`, `through (${fmtD(st)})`) : r.w === 1 ? T(`図の手前側の半分（${fmtD(st / 2)}）`, `front half (${fmtD(st / 2)})`) : T(`図の裏側の半分（${fmtD(st / 2)}）`, `back half (${fmtD(st / 2)})`)}</td></tr>`).join('') + '</table></div></section>').join('') + '</div>';
+        + FH.trimRects(t.keep).map((r, n) => `<tr><td>${n + 1}</td><td>${X(r.v0)}–${X(r.v1)}</td><td>${X(r.u0)}–${X(r.u1)}</td><td>${fmtD(X(r.v1) - X(r.v0))}×${fmtD(X(r.u1) - X(r.u0))}</td><td>${r.w === 2 ? T(`全部（${fmtD(st)}）`, `through (${fmtD(st)})`) : r.w === 1 ? T(`図の手前側の半分（${fmtD(st / 2)}）`, `front half (${fmtD(st / 2)})`) : T(`図の裏側の半分（${fmtD(st / 2)}）`, `back half (${fmtD(st / 2)})`)}</td></tr>`).join('') + `</table></div>${strong(t)}</section>`).join('') + '</div>';
     cutDlg.querySelector('.help-close').addEventListener('click', closeCutDlg);
     cutDlg.querySelectorAll('[data-show]').forEach(b => b.addEventListener('click', () => { closeCutDlg(); setCutView('cut', +b.dataset.show); }));
   }
@@ -1816,8 +1818,10 @@
   const blockMM = (c, off) => [0, 1, 2].map(k => c[k] * state.panel.a + off[k] * state.panel.t);    // min corner (mm); bodies shift by whole thicknesses
   function cubeToDisp(c, off) { const m = blockMM(c, off), h = state.panel.a / 2; return [(m[0] + h) / 1000, (m[2] + h) / 1000, -(m[1] + h) / 1000]; }
 
+  // the block in hand, in cells: the slab lies flat or stands (slabDir = the axis it is one cell thick along), the bar points along barDir
+  const brushSize = () => state.brush === '1' ? [1, 1, 1] : state.brush === 'slab' ? [0, 1, 2].map(k => k === state.slabDir ? 1 : 3) : state.brush === 'bar' ? [0, 1, 2].map(k => k === state.barDir ? 3 : 1) : [3, 3, 3];
   function removeCells(pk, b) {
-    const B = state.brush === '1' ? [1, 1, 1] : state.brush === 'slab' ? [3, 3, 1] : state.brush === 'bar' ? [0, 1, 2].map(k => k === state.barDir ? 3 : 1) : [3, 3, 3];
+    const B = brushSize();
     const nrm = pk.normal.map(x => -x), base = brushCells(pk.remove, nrm);
     const lo0 = [0, 1, 2].map(k => Math.min(...base.map(c => c[k])));
     const shifts = [0, 1, 2].map(k => nrm[k] !== 0 || B[k] === 1 ? [0] : [-1, 0, 1]);     // slide only across the clicked face, keeping the clicked cell inside
@@ -1832,7 +1836,7 @@
     return best || base.filter(c => b.cubes.has(k3(c)));
   }
   function brushCells(anchor, normal) {
-    const B = state.brush === '1' ? [1, 1, 1] : state.brush === 'slab' ? [3, 3, 1] : state.brush === 'bar' ? [0, 1, 2].map(k => k === state.barDir ? 3 : 1) : [3, 3, 3];
+    const B = brushSize();
     const start = anchor.slice(), out = [];
     for (let k = 0; k < 3; k++) {
       if (normal && normal[k] !== 0) { if (normal[k] < 0) start[k] -= B[k] - 1; }
@@ -2007,7 +2011,7 @@
     if (custom.tiled) {
       const nO = A && A.overlapCells ? A.overlapCells.length : 0, nSh = (shownParts() || []).filter(p => p[13] === 1).length;
       const plan = nO ? curPlan() : null, nT = plan ? plan.types.length : 0, nP = plan ? plan.types.reduce((a, t) => a + t.parts.length, 0) : 0;
-      createStatus.textContent = (nO ? T(`ピンクは、実際に組んだときにパネルが重なる所（${nO}か所、${state.panel.t}mm角）です。垂直の面で切り分け、重なる2枚を半分ずつ削って組みます。新しく必要なパネルは${nT}種類（${nP}枚）で、形と寸法は${DESIGN ? '3Dの上の「新しいパネル」' : '右の「新しく必要なパネル」'}に出ています。`, `Pink marks where panels overlap once built (${nO} spot${nO > 1 ? 's' : ''}, ${state.panel.t} mm cubes). The overlap is divided by an upright plane, and both panels are trimmed by half. That needs ${nT} new panel type${nT > 1 ? 's' : ''} (${nP} panels); see ${DESIGN ? '“New panels” over the 3D view' : '“New panels needed” on the right'}.`) : '')
+      createStatus.textContent = (nO ? T(`ピンクは、実際に組んだときにパネルが重なる所（${nO}か所、${state.panel.t}mm角）です。垂直の面で切り分け、重なる2枚を両方とも削って組みます。新しく必要なパネルは${nT}種類（${nP}枚）で、形と寸法は${DESIGN ? '3Dの上の「新しいパネル」' : '右の「新しく必要なパネル」'}に出ています。`, `Pink marks where panels overlap once built (${nO} spot${nO > 1 ? 's' : ''}, ${state.panel.t} mm cubes). The overlap is divided by upright planes, and both panels are trimmed. That needs ${nT} new panel type${nT > 1 ? 's' : ''} (${nP} panels); see ${DESIGN ? '“New panels” over the 3D view' : '“New panels needed” on the right'}.`) : '')
         + (nSh ? T(`${nO ? ' ' : ''}下の階の天井と上の階の床は、同じパネル（${nSh}枚）を兼ねています（2枚重ねにはしていません）。`, `${nO ? ' ' : ''}The ceiling below and the floor above are the same panels (${nSh}); no second layer is stacked.`) : '');
       return; }
     let F = 0; custom.bodies.forEach(b => { if (b.cubes.size) F += surfaceCount(b); });
@@ -2401,7 +2405,7 @@
     const pools = []; let pick = partsPer;
     try {
       const cubes = [...b.cubes].map(s => s.split(',').map(Number)), relaxed = sp.units.map(u => { const c = checkCache.get(u.key); return !!(c && c.status === 'overlap'); });
-      const r = await tilePool.call({ type: 'fewest', cubes, floors: custom.floors, partsPer, relaxed, budget: PHONE ? 3000 : 4500 });
+      const r = await tilePool.call({ type: 'fewest', cubes, floors: custom.floors, partsPer, relaxed, budget: (PHONE ? 3000 : 4500) * (custom.floors > 2 ? 1.6 : 1) });
       if (stamp !== bodiesStamp()) return null;
       // a layout that can be put together panel by panel comes first; one that cannot is used only when none can
       const buildable = r.cands.map(c => FHO.constructionOrder(joinBase(b, sp, c.partsPer), metric).complete);
@@ -2413,7 +2417,9 @@
         const sag = new Array(cands.length).fill(Infinity); let next = 0;
         await Promise.all(pools.map(async pool => { while (next < cands.length) { const i = next++; const q = await pool.call({ type: 'settle', parts: joinBase(b, sp, cands[i].partsPer), panel: [state.panel.a, state.panel.t] }); sag[i] = q.mm; } }));
         if (stamp !== bodiesStamp()) return null;
-        const lim = Math.max(5, sag[0] * 1.1), best = cands.map((c, i) => i).filter(i => i === 0 || sag[i] <= lim).sort((x, y) => (base0 ? 0 : (x === 0) - (y === 0)) || cands[x].n - cands[y].n || cands[x].cost - cands[y].cost)[0];
+        // a layout whose cuts would leave a loose piece is only used when there is no other; the sag may not grow past what the first layout has (or 5 mm)
+        const L0 = Math.min(...cands.map(c => c.loose || 0)), okL = cands.map((c, i) => i).filter(i => (cands[i].loose || 0) === L0), ref = okL.includes(0) ? sag[0] : Math.min(...okL.map(i => sag[i]));
+        const lim = Math.max(5, ref * 1.1), best = okL.filter(i => i === 0 || sag[i] <= lim).sort((x, y) => (base0 ? 0 : (x === 0) - (y === 0)) || cands[x].thin - cands[y].thin || cands[x].n - cands[y].n || Math.round(sag[x]) - Math.round(sag[y]) || cands[x].score - cands[y].score)[0];
         pick = cands[best].partsPer;
       }
       fewCache.set(key, pick);
@@ -2815,6 +2821,8 @@
   }
   function updateDesignUI() {
     $('removeChip').textContent = T('取る', 'Remove');
+    { const s = $('slabDir'), l = s.querySelectorAll('.build-label'); l[0].textContent = T('板の向き', 'Slab direction'); l[1].textContent = T('（Rキーでも切替）', '(or press R)'); s.setAttribute('aria-label', l[0].textContent);
+      [T('水平', 'Flat'), T('縦（X）', 'Upright X'), T('縦（Y）', 'Upright Y')].forEach((t, i) => { s.querySelectorAll('[data-slabdir]')[i].textContent = t; }); }
     { const rb = $('resetBlocksBtn'), l = T('ブロックをすべて消してやり直す（「戻る」で元に戻せます）', 'Clear all blocks and start again (Undo brings them back)'); rb.textContent = T('リセット', 'Reset'); rb.title = l; }
     const build = state.mode === 'create' && !custom.tiled;
     stageHint.textContent = TOUCH
@@ -2905,12 +2913,21 @@
   const setBrush = br => {
     state.brush = br;
     document.querySelectorAll('.block-chip[data-brush]').forEach(c => c.classList.toggle('active', c.dataset.brush === br));
-    barDir.hidden = state.brush !== 'bar';
+    barDir.hidden = state.brush !== 'bar'; if ($('slabDir')) $('slabDir').hidden = state.brush !== 'slab';
     if (lastHoverEv) updateGhost(lastHoverEv);
   };
   document.querySelectorAll('.block-chip[data-brush]').forEach(chip => chip.addEventListener('click', () => { if (DESIGN && touchRemove) setTouchRemove(false); setBrush(chip.dataset.brush); }));
   const setBarDir = d => { state.barDir = d; document.querySelectorAll('[data-bardir]').forEach(b => b.classList.toggle('active', +b.dataset.bardir === d)); if (lastHoverEv) updateGhost(lastHoverEv); };
   document.querySelectorAll('[data-bardir]').forEach(b => b.addEventListener('click', () => setBarDir(+b.dataset.bardir)));
+  // F.I.T: the slab can stand as well. Flat, standing along X (thin in Y), standing along Y (thin in X)
+  const SLAB_DIRS = [2, 1, 0];
+  const setSlabDir = d => { state.slabDir = d; document.querySelectorAll('[data-slabdir]').forEach(b => { b.classList.toggle('active', +b.dataset.slabdir === d); b.setAttribute('aria-pressed', String(+b.dataset.slabdir === d)); }); if (lastHoverEv) updateGhost(lastHoverEv); };
+  if (DESIGN) {
+    const box = document.createElement('div'); box.className = 'bar-dir'; box.id = 'slabDir'; box.hidden = true; box.setAttribute('role', 'group');
+    box.innerHTML = '<span class="build-label"></span>' + SLAB_DIRS.map(d => `<button class="tool-pill" data-slabdir="${d}"></button>`).join('') + '<span class="build-label"></span>';
+    document.querySelector('.block-chip[data-brush="slab"]').after(box);
+    box.querySelectorAll('[data-slabdir]').forEach(b => b.addEventListener('click', () => setSlabDir(+b.dataset.slabdir))); setSlabDir(2);
+  }
   const BRUSH_KEYS = DESIGN ? { '1': '3', '2': 'slab', '3': 'bar' } : { '1': '3', '2': 'slab', '3': 'bar', '4': '1' };      // F.I.T has no single-cell block
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && mv) { endMove(false); return; }
@@ -2919,6 +2936,7 @@
     const t = document.activeElement; if (t && (/INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable)) return;
     if (!e.metaKey && !e.ctrlKey && BRUSH_KEYS[e.key]) { setBrush(BRUSH_KEYS[e.key]); return; }
     if (state.brush === 'bar' && (e.key === 'r' || e.key === 'R')) setBarDir((state.barDir + 1) % 3);
+    if (DESIGN && state.brush === 'slab' && (e.key === 'r' || e.key === 'R')) setSlabDir(SLAB_DIRS[(SLAB_DIRS.indexOf(state.slabDir) + 1) % 3]);
   });
   document.addEventListener('keyup', e => { if (e.key === 'Alt') { altHeld = false; if (lastHoverEv) updateGhost(lastHoverEv); } });
   window.addEventListener('blur', () => { if (altHeld) { altHeld = false; if (ghostMesh) ghostMesh.visible = false; } });
@@ -3009,7 +3027,7 @@
       <li>視点の操作はCADソフト（Rhino）と同じです。<b>マウス：</b>右ボタンでドラッグすると視点が回ります（地面の下に回り込んで見上げることもできます）。Shift＋右ドラッグで平行に移動します。ホイールを回す、またはホイールを押しながらドラッグすると拡大・縮小します（Ctrl＋右ドラッグでも同じです）。<b>トラックパッド：</b>2本指で上下になぞるかピンチで拡大・縮小、2本指で左右になぞると回転、Shift＋2本指で移動します。クリックしたままなぞると自由に回せます。左ドラッグでも回せます。</li>
       <li>大きいブロックは、かざしたマスを中心に1マス単位で動かせます。数字キー <b>1〜4</b> でブロックの種類を切り替えられます。</li>
       <li>3×1×1マスの棒は「棒の向き」（またはRキー）で X・Y・縦 を切り替えます。</li>
-      <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。重なる所は、垂直の面で切り分け（上下には分けません）、2枚とも半分ずつ削って組みます。割り付けるときに、新しいパネルの種類がいちばん少なくなり、自重でのずれも増えない並べ方と削り方を選びます。右の「新しく必要なパネル」に、型ごとの枚数・削る場所・寸法を表示します。</li>
+      <li>3×3×3マスを2段・3段に積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。階の境目には、下の階の天井と上の階の床を兼ねるパネルを1枚だけ入れます（2枚重ねにはしません）。上の階の壁は、そのパネルの縁に下端をかみ合わせて立てます。このため境目では、上の階の壁の下端と、兼用パネルや下の階の壁の上端が同じ場所に入る所ができます。ピンクで光るのは、その実際に重なる所だけです（1階建でパネルの角が重なる所と同じ示し方です）。重なる所は、垂直の面で切り分け（上下には分けません）、2枚とも必ず削って組みます。削る場所は、残った突起が標準のいちばん細い突起（幅1マス）より細くなったり、厚さが薄くなったりしないように、2枚に振り分けます（量の差は2倍まで）。残る形ごとの強さを前もって計算した表を使い、細い所・薄い所がいちばん少ないもの、次に新しいパネルの種類がいちばん少ないもの、その中で自重でのずれが小さいものの順に、並べ方と削り方を選びます。右の「新しく必要なパネル」に、型ごとの枚数・削る場所・寸法を表示します。</li>
       <li>割り付けのあと、「パネルを外す」をオンにして形のパネルをクリックすると、そのパネルを1枚ずつ外せます。外した状態のまま「解析する」や「シミュレーション再生」で計算できます（「戻る」で1枚ずつ戻せます。保存すると外した状態も記録されます）。</li>
       <li>上の「DXF」で、表示中の形を実寸（mm）のDXFファイルに書き出せます。パネルは1枚ずつ独立した立体（ポリフェイスメッシュ）で、床・壁・屋根の画層に分かれ、色はすべて木の色です。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。組める並べ方の中から、壁のパネルを縦向きに、天井・屋根のパネルを両端が壁に載る向きにした、構造的に最も強い並べ方を自動で選びます（すべての並べ方を比べています）。そのあと右側の「シミュレーション再生」で地震の揺れを試せます。</li></ul>`,
@@ -3018,7 +3036,7 @@
       <li><b style="color:#eb4721">赤</b>：組めない形です。辺や点だけで接している、表面のマス数が3の倍数でない、凹みの向きがパネルのほぞと合わない、のいずれかです。</li>
       <li><b style="color:#d9a400">黄</b>：1つの殻として組めますが、どの並べ方でも、パネルの角（厚み分の立方体）が2枚で重なる所が残ります。重なりが最も少ない並べ方を探し、割り付けると重なる所だけを光らせて表示します。</li>
       <li>灰色：確認中、または時間内に判定できなかった形です。</li>
-      <li><b style="color:#e0369f">ピンク</b>：実際に組んだときに、2枚のパネルが同じ場所に入る所（パネルの厚みの角）です。組むときは、垂直の面で切り分けて、2枚とも半分ずつ削ります。${DESIGN ? '3Dの上' : '右'}の「削った形」を押すと、削ったあとの形を型ごとに色分けして見られます。「2階建」「3階建」では、階の境目で上の階の壁の下端が重なる所に出ます。ブロックの段階では、組めるかどうかの確認が終わると表示されます。</li></ul>
+      <li><b style="color:#e0369f">ピンク</b>：実際に組んだときに、2枚のパネルが同じ場所に入る所（パネルの厚みの角）です。組むときは、垂直の面で切り分けて、2枚とも削ります。${DESIGN ? '3Dの上' : '右'}の「削った形」を押すと、削ったあとの形を型ごとに色分けして見られます。「2階建」「3階建」では、階の境目で上の階の壁の下端が重なる所に出ます。ブロックの段階では、組めるかどうかの確認が終わると表示されます。</li></ul>
       <p>判定は、考えられるパネルの並べ方をすべて調べています（数理最適化による全探索）。角のほぞはすべて同じ向きに出るため、たとえば平らな台の両端に、向きの違う塔を立てると、隙間なくは閉じられなくなります。</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(f.name)}</h3><p>${esc(f.desc)}</p>` : '<p>この形には説明がありません。</p>'; },
     model: () => `<h3>地震の計算の方法と根拠</h3>
@@ -3098,7 +3116,7 @@
       <li>The view works as in CAD software (Rhino). <b>Mouse:</b> right-drag orbits (you can also go below the ground and look up); Shift+right-drag pans; turning the wheel or dragging with it pressed zooms, and so does Ctrl+right-drag. <b>Trackpad:</b> pinch or a two-finger up/down swipe zooms, a sideways two-finger swipe orbits, Shift+two-finger swipe pans; click and drag to orbit freely. Left-drag also orbits.</li>
       <li>Large blocks are centred on the cell under the pointer and move in one-cell steps. Press keys <b>1–4</b> to switch block types.</li>
       <li>Set the direction of the 3×1×1 bar with “Bar direction” (X, Y or vertical), or press R.</li>
-      <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey). The overlap is divided by an upright plane, and both panels are trimmed by half. The layout and the cuts are chosen so that the fewest new panel types are needed without more sag under self-weight; “New panels needed” on the right lists each type with its number, cuts and dimensions.</li>
+      <li>Stack 3×3×3 cubes two or three high and “Storeys” appears. “One tall room” keeps a single high room; “2 storeys” / “3 storeys” put a floor every 3 cells. At each storey level one panel is both the ceiling below and the floor above (never two stacked layers). The walls of the storey above interlock with the edge of that panel, so at the level the bottom edge of an upper wall takes the same place as that panel or the top of a lower wall in some spots. Only those real overlaps glow pink (as with overlapping corners of a single storey). The overlap is divided by upright planes and both panels are always trimmed. The cuts are shared out between the two (at most 2 to 1) so that no finger is left narrower than the narrowest standard one or thinner than the panel. Using a table of strengths worked out beforehand for every shape a cut can leave, the layout and the cuts are chosen for the fewest thin places first, then the fewest new panel types, then the least sag under self-weight; “New panels needed” on the right lists each type with its number, cuts and dimensions.</li>
       <li>After the layout, turn on “Take out panels” and click panels of the form to take them out one by one. Analyse or shake the form as it is (“Undo” puts them back one by one; saving keeps the panels taken out).</li>
       <li>“DXF” above exports the shown form full size (mm). Every panel is a separate solid (polyface mesh) on a floor, wall or roof layer, all in a wood colour.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Of all the layouts that close the form, it picks the strongest: wall panels standing upright and roof/ceiling panels resting on walls at both ends (every layout is compared). Then use “Play simulation” on the right to test the form in an earthquake.</li></ul>`,
@@ -3107,7 +3125,7 @@
       <li><b style="color:#eb4721">Red</b>: it cannot. Either blocks meet only along an edge or at a corner, the surface is not a multiple of 3 cells, or a recess faces a direction the finger joints cannot follow.</li>
       <li><b style="color:#d9a400">Yellow</b>: it closes as one shell, but in every layout some panel corners (a cube one thickness wide) end up shared by two panels. The layout with the fewest overlaps is used, and after “Lay out panels” only the overlapping spots glow.</li>
       <li>Grey: still checking, or the check ran out of time.</li>
-      <li><b style="color:#e0369f">Pink</b>: where two panels take the same place once built (a cube one thickness wide); an upright plane divides the overlap and both are trimmed by half. “Trimmed” ${DESIGN ? 'over the 3D view' : 'on the right'} shows the panels as cut, coloured by type. With “2 storeys” or “3 storeys” these are where the bottom edges of the upper walls meet the storey level. On the blocks they appear once the layout check has finished.</li></ul>
+      <li><b style="color:#e0369f">Pink</b>: where two panels take the same place once built (a cube one thickness wide); upright planes divide the overlap and both are trimmed. “Trimmed” ${DESIGN ? 'over the 3D view' : 'on the right'} shows the panels as cut, coloured by type. With “2 storeys” or “3 storeys” these are where the bottom edges of the upper walls meet the storey level. On the blocks they appear once the layout check has finished.</li></ul>
       <p>The check searches every possible layout of the panels (exhaustive search by mathematical optimisation). The finger joints at the corners all lean the same way, so, for example, towers at opposite ends of a flat base cannot both be closed exactly.</p>`,
     form: () => { const k = current && presetKey(current.sel), f = k ? builtin(k) : null; return f ? `<h3>${esc(f.code)} ${esc(formName(f))}</h3><p>${esc(formDesc(f))}</p>` : '<p>No description for this form.</p>'; },
     model: () => `<h3>How the earthquake test works</h3>
@@ -3183,18 +3201,18 @@
       <li><b>取る：</b>${TOUCH ? '「取る」を押してから、取りたい所をタップします。もう一度「取る」かブロックの種類を押すと、置く操作に戻ります。' : '取りたい所を右クリックします（Alt＋クリックでも同じです）。'}</li>
       <li><b>リセット：</b>ブロックをすべて消して、何もない地面からやり直します。「戻る」で元に戻せます。保存した形は消えません。</li>
       <li><b>見る：</b>${TOUCH ? '1本指でなぞると回転、2本指で拡大・縮小と移動です。' : '右ドラッグで回転、Shift＋右ドラッグで移動、ホイールで拡大・縮小です。トラックパッドは、2本指で上下になぞるかピンチで拡大・縮小、左右になぞると回転します。'}</li>
-      <li>3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : '数字キー <b>1〜3</b> でブロックの種類、Rキーで棒の向きを切り替えられます。'}</li>
+      <li><b>向きを変える：</b>3×3×1マスの板は「板の向き」で 水平・縦（X）・縦（Y）、3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : 'どちらもRキーでも切り替えられます。数字キー <b>1〜3</b> でブロックの種類を選べます。'}</li>
       <li>3マス以上の高さに積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。床は下の階の天井を兼ねます。</li>
-      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも半分ずつ削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
+      <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
       <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、3Dのほかは「戻る」「進む」「リセット」「視点リセット」だけになります。置く・動かす・回す操作は同じです。もう一度押すと元の画面に戻ります。</li><li><b>地面：</b>細い線が1マス、色の切り替わりが3マスです。赤い線がX方向、緑の線がY方向です。</li></ul>`, `<h3>How to use Build</h3><ul>
       <li><b>Place:</b> choose a block, then ${TOUCH ? 'tap' : 'click'} the ground or the face of a block.</li>
       <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.'}</li>
       <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
       <li><b>Reset:</b> clears all blocks so you can start again. Undo brings them back, and saved forms stay.</li>
       <li><b>Look around:</b> ${TOUCH ? 'one finger orbits, two fingers zoom and pan.' : 'right-drag orbits, Shift+right-drag pans, the wheel zooms. On a trackpad, pinch or swipe up/down with two fingers to zoom, sideways to orbit.'}</li>
-      <li>Set the direction of the 3×1×1 bar with “Bar direction”.${TOUCH ? '' : ' Keys <b>1–3</b> choose the block, R turns the bar.'}</li>
+      <li><b>Turn:</b> “Slab direction” lays the 3×3×1 slab flat or stands it along X or Y; “Bar direction” points the 3×1×1 bar.${TOUCH ? '' : ' R turns both. Keys <b>1–3</b> choose the block.'}</li>
       <li>From three cells up, “Storeys” appears: one tall room, or a floor every 3 cells. That floor is also the ceiling below.</li>
-      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Where panels overlap, an upright plane divides the overlap and both are trimmed by half; “New panels” over the 3D view opens the drawings.</li>
+      <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Where panels overlap, upright planes divide the overlap and both are trimmed; “New panels” over the 3D view opens the drawings.</li>
       <li>“DXF” exports the shown form full size (mm).</li><li><b>3D view only:</b> press “Full screen” in the corner of the 3D view. Only the 3D view with Undo, Redo, Reset and Reset view stays; placing, moving and turning work as before. Press it again to return.</li><li><b>Ground:</b> a thin line marks one cell, a change of tone three cells. The red line is the X direction, the green line the Y direction.</li></ul>`),
     remove: () => T(`<h3>パネルを外す</h3><ul>
       <li>オンにして、外したいパネルを${TOUCH ? 'タップ' : 'クリック'}すると、1枚ずつ外せます。「戻る」で1枚ずつ戻せます。</li>

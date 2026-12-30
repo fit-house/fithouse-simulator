@@ -2581,8 +2581,7 @@
     document.querySelector('[data-brush-label="slab"]').textContent = T('3×3×1マスの板', '3×3×1 slab');
     document.querySelector('[data-brush-label="1"]').textContent = T('1マス', 'Single cell');
     document.querySelector('[data-brush-label="bar"]').textContent = T('3×1×1マスの棒', '3×1×1 bar');
-    if (DESIGN) [['3', '3×3×3', T('マス', ' cube')], ['slab', '3×3×1', T('マスの板', ' slab')], ['bar', '3×1×1', T('マスの棒', ' bar')]]
-      .forEach(([k, size, what]) => document.querySelector(`[data-brush-label="${k}"]`).replaceChildren(size, document.createElement('wbr'), what));   // breaks after the size, never inside a word
+    if (DESIGN) [['3', '3×3×3'], ['slab', '3×3×1'], ['bar', '3×1×1']].forEach(([k, size]) => { document.querySelector(`[data-brush-label="${k}"]`).textContent = size; });      // F.I.T: the size only
   }
   function updateSaveBtn() {
     const ex = custom.id ? Store.get(custom.owner, custom.id) : null;
@@ -3217,7 +3216,7 @@
       <li><b>取る：</b>${TOUCH ? '「取る」を押してから、取りたい所をタップします。もう一度「取る」かブロックの種類を押すと、置く操作に戻ります。' : '取りたい所を右クリックします（Alt＋クリックでも同じです）。'}</li>
       <li><b>リセット：</b>ブロックをすべて消して、何もない地面からやり直します。「戻る」で元に戻せます。保存した形は消えません。</li>
       <li><b>見る：</b>${TOUCH ? '1本指でなぞると回転、2本指で拡大・縮小と移動です。' : '右ドラッグで回転、Shift＋右ドラッグで移動、ホイールで拡大・縮小です。トラックパッドは、2本指で上下になぞるかピンチで拡大・縮小、左右になぞると回転します。'}</li>
-      <li><b>向きを変える：</b>3×3×1マスの板は「板の向き」で 水平・縦（X）・縦（Y）、3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : 'どちらもRキーでも切り替えられます。数字キー <b>1〜3</b> でブロックの種類を選べます。'}</li>
+      <li><b>向きを変える：</b>3×3×1は「板の向き」で 水平・縦（X）・縦（Y）、3×1×1は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : 'どちらもRキーでも切り替えられます。数字キー <b>1〜3</b> でブロックの種類を選べます。'}</li>
       <li>3マス以上の高さに積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。床は下の階の天井を兼ねます。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
       <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、3Dのほかは「戻る」「進む」「リセット」「視点リセット」だけになります。置く・動かす・回す操作は同じです。もう一度押すと元の画面に戻ります。</li><li><b>地面：</b>細い線が1マス、色の切り替わりが3マスです。赤い線がX方向、緑の線がY方向です。</li></ul>`, `<h3>How to use Build</h3><ul>
@@ -3226,7 +3225,7 @@
       <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
       <li><b>Reset:</b> clears all blocks so you can start again. Undo brings them back, and saved forms stay.</li>
       <li><b>Look around:</b> ${TOUCH ? 'one finger orbits, two fingers zoom and pan.' : 'right-drag orbits, Shift+right-drag pans, the wheel zooms. On a trackpad, pinch or swipe up/down with two fingers to zoom, sideways to orbit.'}</li>
-      <li><b>Turn:</b> “Slab direction” lays the 3×3×1 slab flat or stands it along X or Y; “Bar direction” points the 3×1×1 bar.${TOUCH ? '' : ' R turns both. Keys <b>1–3</b> choose the block.'}</li>
+      <li><b>Turn:</b> “Slab direction” lays the 3×3×1 block flat or stands it along X or Y; “Bar direction” points the 3×1×1 block.${TOUCH ? '' : ' R turns both. Keys <b>1–3</b> choose the block.'}</li>
       <li>From three cells up, “Storeys” appears: one tall room, or a floor every 3 cells. That floor is also the ceiling below.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Where panels overlap, upright planes divide the overlap and both are trimmed; “New panels” over the 3D view opens the drawings.</li>
       <li>“DXF” exports the shown form full size (mm).</li><li><b>3D view only:</b> press “Full screen” in the corner of the 3D view. Only the 3D view with Undo, Redo, Reset and Reset view stays; placing, moving and turning work as before. Press it again to return.</li><li><b>Ground:</b> a thin line marks one cell, a change of tone three cells. The red line is the X direction, the green line the Y direction.</li></ul>`),

@@ -46,7 +46,7 @@
   // ------------------------------------------------------------------ state
   const state = {
     mode: 'gallery', sel: null,
-    direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, slabDir: 2, mag: 1,
+    direction: 0, friction: 0.40, fixed: false, ground: 0.4, clear: 0.5, screws: 0, rec: 'std', level: 3, barDir: 0, slabDir: 2, hand: false, mag: 1,
     levelOff: false, sectionCut: false, secAxis: 'x', secPos: 0.5, showWeak: !DESIGN, buildStep: 0, playingBuild: false,
     shaking: false, cutView: 'pink', cutType: -1, shakeTime: 0, collapsed: false, brush: '3', snap3: false,
     panel: { a: 760, t: 120 },
@@ -2193,7 +2193,8 @@
     if (state.mode !== 'create' || custom.tiled) { if (ghostMesh) ghostMesh.visible = false; return; }
     const pk = pickBlock(e);
     if (!ghostMesh) { ghostMesh = new THREE.Group(); assemblyGroup.add(ghostMesh); }
-    clearGhost(); if (!pk) return;
+    clearGhost(); if (state.hand) canvas.classList.toggle('can-grab', !!(pk && pk.remove)); if (!pk) return;
+    if (state.hand && !altHeld && !e.altKey) return;
     if (altHeld || e.altKey || touchRemove) {
       if (!pk.remove) return;
       const b = custom.bodies[pk.hitBody], off = b.off;
@@ -2224,6 +2225,7 @@
       if (custom.removeMode) { takeOutPanel(hits[0]); return; }
       custom.tiled = null; customChanged(); refreshCreateStatus(T('ブロック表示に戻しました。形を直したら、もう一度「パネルを割り付ける」を押してください（変えていない塊はそのまま使います）。', 'Back to blocks. After editing, press “Lay out panels” again (shells you did not change are reused).')); return;
     }
+    if (state.hand && !remove) return;
     const pk = pickBlock(e); if (!pk) return;
     if (remove) {
       if (!pk.remove) return;
@@ -2835,6 +2837,8 @@
   }
   function updateDesignUI() {
     placeDxf();
+    if (state.hand && !custom.bodies.some(b => b.cubes.size) && !mv) { setBrush(state.brush); return; }      // nothing left to move: back to placing
+    if (!TOUCH) document.querySelectorAll('.block-chip[data-brush]').forEach(c => { c.title = c.classList.contains('active') ? T('もう一度押すと選択を外し、長押しで動かすだけにします', 'Press again to let go of it: then blocks are only moved, by press and hold') : ''; });
     $('removeChip').textContent = T('取る', 'Remove');
     { const s = $('slabDir'), l = s.querySelectorAll('.build-label'); l[0].textContent = T('板の向き', 'Slab direction'); l[1].textContent = T('（Rキーでも切替）', '(or press R)'); s.setAttribute('aria-label', l[0].textContent);
       [T('水平', 'Flat'), T('縦（X）', 'Upright X'), T('縦（Y）', 'Upright Y')].forEach((t, i) => { s.querySelectorAll('[data-slabdir]')[i].textContent = t; }); }
@@ -2842,7 +2846,7 @@
     const build = state.mode === 'create' && !custom.tiled;
     stageHint.textContent = TOUCH
       ? (build ? T('タップで置く · 長押しで移動 · 指1本で回転 · 指2本で拡大', 'Tap to place · hold to move · 1 finger orbits · 2 fingers zoom') : T('指1本で回転 · 指2本で拡大と移動', '1 finger orbits · 2 fingers zoom and pan'))
-      : (build ? T('クリックで置く · 長押しで移動 · 右クリックで取る · 右ドラッグで回転 · ホイールで拡大', 'Click to place · hold to move · right-click to remove · right-drag to orbit · wheel to zoom') : T('右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom'));
+      : (build && state.hand ? T('長押しで自由に移動 · 右クリックで取る · 右ドラッグで回転 · ブロックを選ぶと置けます', 'Hold to move freely · right-click to remove · right-drag to orbit · choose a block to place') : build ? T('クリックで置く · 長押しで移動 · 右クリックで取る · 右ドラッグで回転 · ホイールで拡大', 'Click to place · hold to move · right-click to remove · right-drag to orbit · wheel to zoom') : T('右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom'));
   }
   function updatePhoneUI() {
     document.documentElement.classList.toggle('mode-create', state.mode === 'create');
@@ -2925,13 +2929,16 @@
   }
   modeGalleryBtn.addEventListener('click', () => { if (state.mode !== 'gallery') enterGallery(); });
   modeCreateBtn.addEventListener('click', () => { if (state.mode !== 'create') enterCreate(false); });
-  const setBrush = br => {
-    state.brush = br;
-    document.querySelectorAll('.block-chip[data-brush]').forEach(c => c.classList.toggle('active', c.dataset.brush === br));
-    barDir.hidden = state.brush !== 'bar'; if ($('slabDir')) $('slabDir').hidden = state.brush !== 'slab';
+  // hand (F.I.T with a mouse): no block is chosen, a click places nothing and blocks are only moved by pressing and holding
+  const setBrush = (br, hand) => {
+    state.brush = br; state.hand = !!hand;
+    document.querySelectorAll('.block-chip[data-brush]').forEach(c => { const on = c.dataset.brush === br && !state.hand; c.classList.toggle('active', on); if (DESIGN) c.setAttribute('aria-pressed', String(on)); });
+    barDir.hidden = state.hand || state.brush !== 'bar'; if ($('slabDir')) $('slabDir').hidden = state.hand || state.brush !== 'slab';
+    if (DESIGN) updateDesignUI(); canvas.classList.toggle('hand', state.hand); if (!state.hand) canvas.classList.remove('can-grab');
     if (lastHoverEv) updateGhost(lastHoverEv);
   };
-  document.querySelectorAll('.block-chip[data-brush]').forEach(chip => chip.addEventListener('click', () => { if (DESIGN && touchRemove) setTouchRemove(false); setBrush(chip.dataset.brush); }));
+  document.querySelectorAll('.block-chip[data-brush]').forEach(chip => chip.addEventListener('click', () => { if (DESIGN && touchRemove) setTouchRemove(false);
+    const br = chip.dataset.brush; setBrush(br, DESIGN && !TOUCH && !state.hand && state.brush === br && custom.bodies.some(b => b.cubes.size)); }));      // the chosen block once more: let go of it
   const setBarDir = d => { state.barDir = d; document.querySelectorAll('[data-bardir]').forEach(b => b.classList.toggle('active', +b.dataset.bardir === d)); if (lastHoverEv) updateGhost(lastHoverEv); };
   document.querySelectorAll('[data-bardir]').forEach(b => b.addEventListener('click', () => setBarDir(+b.dataset.bardir)));
   // F.I.T: the slab can stand as well. Flat, standing along X (thin in Y), standing along Y (thin in X)
@@ -3212,7 +3219,7 @@
   const DESIGN_HELP = {
     create: () => T(`<h3>つくるの使い方</h3><ul>
       <li><b>置く：</b>ブロックの種類を選び、地面かブロックの面を${TOUCH ? 'タップ' : 'クリック'}します。</li>
-      <li><b>動かす：</b>置いたモジュールを長押しすると持ち上がります。そのまま動かして、置きたい所で${TOUCH ? '指' : 'ボタン'}を離します。ほかのモジュールの上にも横にも置けます。1回で置いたかたまりが1つのモジュールです。${TOUCH ? '動かしている途中で2本目の指を触れると取り消せます。' : 'Escキーで取り消せます。'}</li>
+      <li><b>動かす：</b>置いたモジュールを長押しすると持ち上がります。そのまま動かして、置きたい所で${TOUCH ? '指' : 'ボタン'}を離します。ほかのモジュールの上にも横にも置けます。1回で置いたかたまりが1つのモジュールです。${TOUCH ? '動かしている途中で2本目の指を触れると取り消せます。' : 'Escキーで取り消せます。<br>選んでいるブロックのボタンをもう一度押すと選択が外れ、クリックしても新しいブロックは置かれず、長押しで動かすだけになります。ブロックのボタンを押すと、置く操作に戻ります。'}</li>
       <li><b>取る：</b>${TOUCH ? '「取る」を押してから、取りたい所をタップします。もう一度「取る」かブロックの種類を押すと、置く操作に戻ります。' : '取りたい所を右クリックします（Alt＋クリックでも同じです）。'}</li>
       <li><b>リセット：</b>ブロックをすべて消して、何もない地面からやり直します。「戻る」で元に戻せます。保存した形は消えません。</li>
       <li><b>見る：</b>${TOUCH ? '1本指でなぞると回転、2本指で拡大・縮小と移動です。' : '右ドラッグで回転、Shift＋右ドラッグで移動、ホイールで拡大・縮小です。トラックパッドは、2本指で上下になぞるかピンチで拡大・縮小、左右になぞると回転します。'}</li>
@@ -3221,7 +3228,7 @@
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
       <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、3Dのほかは「戻る」「進む」「リセット」「視点リセット」だけになります。置く・動かす・回す操作は同じです。もう一度押すと元の画面に戻ります。</li><li><b>地面：</b>細い線が1マス、色の切り替わりが3マスです。赤い線がX方向、緑の線がY方向です。</li></ul>`, `<h3>How to use Build</h3><ul>
       <li><b>Place:</b> choose a block, then ${TOUCH ? 'tap' : 'click'} the ground or the face of a block.</li>
-      <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.'}</li>
+      <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.<br>Press the button of the chosen block again to let go of it: a click then places nothing, and blocks are only moved by press and hold. Press a block button to place again.'}</li>
       <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
       <li><b>Reset:</b> clears all blocks so you can start again. Undo brings them back, and saved forms stay.</li>
       <li><b>Look around:</b> ${TOUCH ? 'one finger orbits, two fingers zoom and pan.' : 'right-drag orbits, Shift+right-drag pans, the wheel zooms. On a trackpad, pinch or swipe up/down with two fingers to zoom, sideways to orbit.'}</li>

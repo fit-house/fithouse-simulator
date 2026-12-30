@@ -1216,7 +1216,8 @@
   html.design .history-btns .tool-pill:disabled { opacity: 1; color: var(--ink-tick); }
   html.design .tool-pill, html.design .seg-btn, html.design .ghost-btn { white-space: nowrap; }
   html.design #viewport3d { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-  html.design #viewport3d.moving { cursor: grabbing; }
+  html.design #viewport3d.hand { cursor: default; } html.design #viewport3d.hand.can-grab:not(.moving) { cursor: grab; }      /* a block can be picked up here */
+  html.design #viewport3d.moving, html.design #viewport3d.hand.moving { cursor: grabbing; }
   html.design .stage-hud-top { align-items: flex-start; }
   html.design .stage-title-pill { pointer-events: none; } html.design .stage-title-pill .help-btn { pointer-events: auto; }   /* the form behind it stays within reach */
   html.design .block-chip { word-break: keep-all; overflow-wrap: normal; }
@@ -1799,6 +1800,6 @@
 <script src="engine.js?v=1993b272f4"></script>
 <script src="order.js?v=cbf9dc50d5"></script>
 <script src="dyn.js?v=e6f420ad68"></script>
-<script src="app.js?v=919cff5b33"></script>
+<script src="app.js?v=2b63c7a800"></script>
 </body>
 </html>

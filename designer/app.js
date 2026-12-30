@@ -1949,17 +1949,24 @@
 
   function snapshotBodies() { return custom.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey, mods: b.mods })); }
   function pushHistory() { custom.history.push({ bodies: snapshotBodies(), active: custom.active }); if (custom.history.length > 100) custom.history.shift(); custom.future = []; updateHistoryBtns(); }
+  const docNow = () => ({ id: custom.id, owner: custom.owner, name: custom.name, floors: custom.floors });
   function restoreSnap(h) {
+    if (h.doc) {       // a reset is undone or redone: the name, the saved form and the storeys go with it
+      Object.assign(custom, h.doc); formNameInput.value = custom.name || '';
+      leftPanelTitle.textContent = custom.id ? T('形を編集', 'Edit form') : T('自分でつくる', 'Build your own');
+    }
     custom.bodies = h.bodies.map(b => ({ cubes: new Set(b.cubes), off: b.off.slice(), locked: b.locked, base: b.base, baseKey: b.baseKey, mods: b.mods }));
     custom.bodies.forEach(b => { if (b.base && b.baseKey && b.baseKey !== custom.floors + '|' + cubesKey(b)) b.base = null; });   // laid out for another number of storeys
-    custom.active = h.active; customChanged(); }
+    custom.active = h.active; customChanged(); if (h.doc) updateSaveBtn(); }
   function undo() {
     if (custom.tiled && custom.removed.length) { stopShake(); custom.retake.push(custom.removed.pop()); showTiled(); return; }   // after taking panels out, undo puts the last one back
-    if (!custom.history.length) return; custom.future.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.history.pop()); updateHistoryBtns(); }
+    if (!custom.history.length) return; const h = custom.history.pop(); custom.future.push({ bodies: snapshotBodies(), active: custom.active, doc: h.doc && docNow() }); restoreSnap(h); updateHistoryBtns(); }
   function redo() {
     if (custom.tiled && custom.retake.length) { stopShake(); custom.removed.push(custom.retake.pop()); showTiled(); return; }   // take the panel out again
-    if (!custom.future || !custom.future.length || (custom.tiled && custom.removed.length)) return; custom.history.push({ bodies: snapshotBodies(), active: custom.active }); restoreSnap(custom.future.pop()); updateHistoryBtns(); }
+    if (!custom.future || !custom.future.length || (custom.tiled && custom.removed.length)) return; const h = custom.future.pop(); custom.history.push({ bodies: snapshotBodies(), active: custom.active, doc: h.doc && docNow() }); restoreSnap(h); updateHistoryBtns(); }
   function updateHistoryBtns() { const u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn'); if (u) u.disabled = !custom.history.length && !(custom.tiled && custom.removed.length); if (r) r.disabled = !(custom.future && custom.future.length) && !(custom.tiled && custom.retake.length); }
+
+  function updateResetBtn() { if (DESIGN) $('resetBlocksBtn').disabled = !custom.id && !custom.name && !custom.bodies.some(b => b.cubes.size); }
 
   function surfaceCount(b) { const sp = bodySplit(b); return sp.units.reduce((n, u) => n + FH.surfaceOf(u.cubes).size, 0) - sp.iface.length; }
   function updateTileBtn() {
@@ -1993,7 +2000,7 @@
     customChanged();
   }));
   function refreshCreateStatus(msg) {
-    updateTileBtn(); updateStoreyUI();
+    updateTileBtn(); updateStoreyUI(); updateResetBtn();
     if (msg) { createStatus.textContent = msg; return; }
     const nb = custom.bodies.filter(b => b.cubes.size).length;
     if (!nb) { createStatus.textContent = (DESIGN && TOUCH ? T('まだブロックがありません。地面をタップしてください。', 'No blocks yet. Tap the ground to start.') : T('まだブロックがありません。地面をクリックしてください。', 'No blocks yet. Click the ground to start.')); return; }
@@ -2801,12 +2808,14 @@
   }
   if (DESIGN) {
     const tools = document.createElement('div'); tools.id = 'stageTools'; tools.className = 'stage-tools'; $('historyBtns').after(tools);
+    const rb = $('resetBlocksBtn'); rb.className = 'tool-pill reset-pill'; $('historyBtns').appendChild(rb);      // beside undo and redo, in full screen as well
     const rc = document.createElement('button'); rc.id = 'removeChip'; rc.className = 'block-chip remove-chip'; rc.setAttribute('aria-pressed', 'false');
     document.querySelector('.cp-blocks .block-options').appendChild(rc); rc.addEventListener('click', () => setTouchRemove(!touchRemove));
     COMPACT.addEventListener('change', placeNodes); DOCK.addEventListener('change', placeNodes); placeNodes();
   }
   function updateDesignUI() {
     $('removeChip').textContent = T('取る', 'Remove');
+    { const rb = $('resetBlocksBtn'), l = T('ブロックをすべて消してやり直す（「戻る」で元に戻せます）', 'Clear all blocks and start again (Undo brings them back)'); rb.textContent = T('リセット', 'Reset'); rb.title = l; }
     const build = state.mode === 'create' && !custom.tiled;
     stageHint.textContent = TOUCH
       ? (build ? T('タップで置く · 長押しで移動 · 指1本で回転 · 指2本で拡大', 'Tap to place · hold to move · 1 finger orbits · 2 fingers zoom') : T('指1本で回転 · 指2本で拡大と移動', '1 finger orbits · 2 fingers zoom and pan'))
@@ -2902,7 +2911,7 @@
   document.querySelectorAll('.block-chip[data-brush]').forEach(chip => chip.addEventListener('click', () => { if (DESIGN && touchRemove) setTouchRemove(false); setBrush(chip.dataset.brush); }));
   const setBarDir = d => { state.barDir = d; document.querySelectorAll('[data-bardir]').forEach(b => b.classList.toggle('active', +b.dataset.bardir === d)); if (lastHoverEv) updateGhost(lastHoverEv); };
   document.querySelectorAll('[data-bardir]').forEach(b => b.addEventListener('click', () => setBarDir(+b.dataset.bardir)));
-  const BRUSH_KEYS = { '1': '3', '2': 'slab', '3': 'bar', '4': '1' };
+  const BRUSH_KEYS = DESIGN ? { '1': '3', '2': 'slab', '3': 'bar' } : { '1': '3', '2': 'slab', '3': 'bar', '4': '1' };      // F.I.T has no single-cell block
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && mv) { endMove(false); return; }
     if (e.key === 'Alt') { altHeld = true; if (lastHoverEv) updateGhost(lastHoverEv); }
@@ -2931,11 +2940,12 @@
     else if ((mod && k === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && k === 'y')) { e.preventDefault(); redo(); }
   });
   $('resetBlocksBtn').addEventListener('click', () => {
-    pushHistory(); custom.id = null; custom.owner = null; custom.name = ''; formNameInput.value = ''; custom.bodies = []; custom.floors = 1; centerCreateGroup(); leftPanelTitle.textContent = T('自分でつくる', 'Build your own'); customChanged(); updateSaveBtn();
+    pushHistory(); custom.history[custom.history.length - 1].doc = docNow(); if (DESIGN && touchRemove) setTouchRemove(false);
+    custom.id = null; custom.owner = null; custom.name = ''; formNameInput.value = ''; custom.bodies = []; custom.floors = 1; centerCreateGroup(); leftPanelTitle.textContent = T('自分でつくる', 'Build your own'); customChanged(); updateSaveBtn();
   });
   tileBtn.addEventListener('click', () => runTiling().then(updateSaveBtn));
   saveFormBtn.addEventListener('click', saveCurrent);
-  formNameInput.addEventListener('input', () => { custom.name = formNameInput.value; if (current) { current.title = custom.name || T('オリジナル形状', 'Custom form'); stageFormName.textContent = current.title; } });
+  formNameInput.addEventListener('input', () => { custom.name = formNameInput.value; updateResetBtn(); if (current) { current.title = custom.name || T('オリジナル形状', 'Custom form'); stageFormName.textContent = current.title; } });
 
   fixToggleBtn.addEventListener('click', () => { state.fixed = !state.fixed; fixToggleBtn.classList.toggle('active', state.fixed); fixToggleBtn.setAttribute('aria-pressed', String(state.fixed)); stopShake(); stopBatch(); updateUI(); });
   const sectionBar = $('sectionBar'), secSlider = $('secSlider'), secX = $('secX'), secY = $('secY');
@@ -3171,19 +3181,21 @@
       <li><b>置く：</b>ブロックの種類を選び、地面かブロックの面を${TOUCH ? 'タップ' : 'クリック'}します。</li>
       <li><b>動かす：</b>置いたモジュールを長押しすると持ち上がります。そのまま動かして、置きたい所で${TOUCH ? '指' : 'ボタン'}を離します。ほかのモジュールの上にも横にも置けます。1回で置いたかたまりが1つのモジュールです。${TOUCH ? '動かしている途中で2本目の指を触れると取り消せます。' : 'Escキーで取り消せます。'}</li>
       <li><b>取る：</b>${TOUCH ? '「取る」を押してから、取りたい所をタップします。もう一度「取る」かブロックの種類を押すと、置く操作に戻ります。' : '取りたい所を右クリックします（Alt＋クリックでも同じです）。'}</li>
+      <li><b>リセット：</b>ブロックをすべて消して、何もない地面からやり直します。「戻る」で元に戻せます。保存した形は消えません。</li>
       <li><b>見る：</b>${TOUCH ? '1本指でなぞると回転、2本指で拡大・縮小と移動です。' : '右ドラッグで回転、Shift＋右ドラッグで移動、ホイールで拡大・縮小です。トラックパッドは、2本指で上下になぞるかピンチで拡大・縮小、左右になぞると回転します。'}</li>
-      <li>3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : '数字キー <b>1〜4</b> でブロックの種類、Rキーで棒の向きを切り替えられます。'}</li>
+      <li>3×1×1マスの棒は「棒の向き」で X・Y・縦 を切り替えます。${TOUCH ? '' : '数字キー <b>1〜3</b> でブロックの種類、Rキーで棒の向きを切り替えられます。'}</li>
       <li>3マス以上の高さに積むと「階の分け方」が出ます。「吹き抜け」は背の高い1つの部屋、「2階建」「3階建」は3マスごとに床を入れた形です。床は下の階の天井を兼ねます。</li>
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも半分ずつ削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
-      <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、3Dのほかは「戻る」「進む」「視点リセット」だけになります。置く・動かす・回す操作は同じです。もう一度押すと元の画面に戻ります。</li><li><b>地面：</b>細い線が1マス、色の切り替わりが3マスです。赤い線がX方向、緑の線がY方向です。</li></ul>`, `<h3>How to use Build</h3><ul>
+      <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、3Dのほかは「戻る」「進む」「リセット」「視点リセット」だけになります。置く・動かす・回す操作は同じです。もう一度押すと元の画面に戻ります。</li><li><b>地面：</b>細い線が1マス、色の切り替わりが3マスです。赤い線がX方向、緑の線がY方向です。</li></ul>`, `<h3>How to use Build</h3><ul>
       <li><b>Place:</b> choose a block, then ${TOUCH ? 'tap' : 'click'} the ground or the face of a block.</li>
       <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.'}</li>
       <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
+      <li><b>Reset:</b> clears all blocks so you can start again. Undo brings them back, and saved forms stay.</li>
       <li><b>Look around:</b> ${TOUCH ? 'one finger orbits, two fingers zoom and pan.' : 'right-drag orbits, Shift+right-drag pans, the wheel zooms. On a trackpad, pinch or swipe up/down with two fingers to zoom, sideways to orbit.'}</li>
-      <li>Set the direction of the 3×1×1 bar with “Bar direction”.${TOUCH ? '' : ' Keys <b>1–4</b> choose the block, R turns the bar.'}</li>
+      <li>Set the direction of the 3×1×1 bar with “Bar direction”.${TOUCH ? '' : ' Keys <b>1–3</b> choose the block, R turns the bar.'}</li>
       <li>From three cells up, “Storeys” appears: one tall room, or a floor every 3 cells. That floor is also the ceiling below.</li>
       <li>When the blocks turn blue, “Lay out panels” shows how the panels fit. Where panels overlap, an upright plane divides the overlap and both are trimmed by half; “New panels” over the 3D view opens the drawings.</li>
-      <li>“DXF” exports the shown form full size (mm).</li><li><b>3D view only:</b> press “Full screen” in the corner of the 3D view. Only the 3D view with Undo, Redo and Reset view stays; placing, moving and turning work as before. Press it again to return.</li><li><b>Ground:</b> a thin line marks one cell, a change of tone three cells. The red line is the X direction, the green line the Y direction.</li></ul>`),
+      <li>“DXF” exports the shown form full size (mm).</li><li><b>3D view only:</b> press “Full screen” in the corner of the 3D view. Only the 3D view with Undo, Redo, Reset and Reset view stays; placing, moving and turning work as before. Press it again to return.</li><li><b>Ground:</b> a thin line marks one cell, a change of tone three cells. The red line is the X direction, the green line the Y direction.</li></ul>`),
     remove: () => T(`<h3>パネルを外す</h3><ul>
       <li>オンにして、外したいパネルを${TOUCH ? 'タップ' : 'クリック'}すると、1枚ずつ外せます。「戻る」で1枚ずつ戻せます。</li>
       <li>オフにすると、形を${TOUCH ? 'タップ' : 'クリック'}してブロック表示に戻れます。</li>

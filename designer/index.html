@@ -1233,6 +1233,9 @@
   html.design.stage-only .move-hint { top: max(14px, env(safe-area-inset-top)); bottom: auto; }
   html.design .move-hint { z-index: 6; background: var(--ink-primary); color: #fff; pointer-events: none; white-space: nowrap; }
   html.design .tile-btn svg { display: none; }
+  html.design .block-chip[data-brush="1"], html.design .create-actions { display: none; }      /* no single-cell block; Reset stands beside undo and redo */
+  html.design .history-btns .reset-pill { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  html.design .history-btns .reset-pill:disabled { border-color: var(--border-light); color: var(--ink-tick); }
   html.design .remove-chip { justify-content: center; }
   html.design:not(.touch) .remove-chip { display: none; }
   html.design .remove-chip.active { background: var(--status-fail-bg); border-color: var(--accent); color: var(--accent); }
@@ -1267,6 +1270,9 @@
     html.design .history-btns, html.design .stage-tools { flex-direction: column; }
     html.design .history-btns .tool-pill, html.design .stage-tools .tool-pill { width: 44px; height: 44px; padding: 0; justify-content: center; font-size: 0; gap: 0; }
     html.design .history-btns .tool-pill svg, html.design .stage-tools .tool-pill svg { width: 20px; height: 20px; }
+    html.design .stage-wrap.create-active .history-btns { display: grid; grid-template-columns: auto auto; }      /* undo and redo side by side, Reset below them */
+    html.design .stage-right { align-items: flex-end; }
+    html.design .history-btns .tool-pill.reset-pill, html.design.touch .history-btns .tool-pill.reset-pill { grid-column: 1 / -1; width: 100%; padding: 0 10px; font-size: 13px; }
     html.design #stageHint { display: none; }
     html.design .stage-hud-top { top: 0; left: 0; right: 0; padding: 8px; gap: 8px; flex-wrap: nowrap; }
     html.design .stage-title-pill { min-width: 0; max-width: 100%; }
@@ -1316,8 +1322,8 @@
     html.design .create-panel-body > .stage-actions { order: 10; }
     html.design .create-panel-body > .stage-actions:empty { display: none; }
     html.design .cp-blocks { order: 1; } html.design .cp-blocks .field-label, html.design .cp-name .field-label { display: none; }
-    html.design .block-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
-    html.design:not(.touch) .block-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    html.design .block-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    html.design:not(.touch) .block-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     html.design .block-chip { padding: 6px 2px; justify-content: center; text-align: center; font-size: 12px; line-height: 1.25; min-height: 52px; gap: 0; }
     html.design .block-chip .wood-dot { display: none; }
     html.design .bar-dir { grid-column: 1 / -1; order: 9; flex-wrap: nowrap; }
@@ -1330,13 +1336,12 @@
     html.design #saveFormBtn { order: 3; grid-column: span 2; }
     html.design #createStatus { order: 4; }
     html.design #removeBox { order: 5; }
-    html.design .cp-name { order: 6; grid-column: span 4; }
-    html.design .create-actions { order: 6; grid-column: span 2; } html.design .create-actions .ghost-btn { width: 100%; }
+    html.design .cp-name { order: 6; }
     html.design.touch .name-input { height: 44px; padding: 0 12px; }
     html.design .view-presets { display: none; }
   }
   @media (max-width: 640px) {
-    html.design .cut-box { flex-wrap: nowrap; gap: 4px; }
+    html.design .cut-box { gap: 4px; }      /* two rows, clear of Reset */
     html.design .cut-box .ct-open { padding: 0 8px; font-size: 11px; gap: 4px; white-space: nowrap; flex: none; }
     html.design .cut-box .ct-seg { padding: 2px; flex: none; }
     html.design .cut-box .ct-seg .seg-btn { padding: 4px 6px; font-size: 11px; min-height: 36px; }
@@ -1377,8 +1382,8 @@
     html.design .create-panel-body.visible { padding: 8px; gap: 8px; }
     html.design .create-panel-body > * { order: 5; flex-shrink: 0; }
     html.design .cp-blocks { order: 1; } html.design .cp-blocks .field-label { display: none; } html.design .storey-box { order: 2; } html.design #tileBtn { order: 3; } html.design #createStatus { order: 4; } html.design #saveFormBtn { order: 4; }
-    html.design .block-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-    html.design:not(.touch) .block-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    html.design .block-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    html.design:not(.touch) .block-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     html.design .storey-box .field-label { display: none; }
     html.design .block-chip { padding: 4px 2px; justify-content: center; text-align: center; font-size: 12px; line-height: 1.25; gap: 0; min-height: 44px; } html.design .block-chip .wood-dot { display: none; }
     html.design .bar-dir { grid-column: 1 / -1; } html.design .bar-dir .build-label { display: none; } html.design .bar-dir .tool-pill { flex: 1; padding: 0 4px; justify-content: center; }
@@ -1783,6 +1788,6 @@
 <script src="engine.js?v=7c733afd29"></script>
 <script src="order.js?v=cbf9dc50d5"></script>
 <script src="dyn.js?v=e6f420ad68"></script>
-<script src="app.js?v=429f954d55"></script>
+<script src="app.js?v=435651cec8"></script>
 </body>
 </html>

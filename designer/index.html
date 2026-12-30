@@ -1081,6 +1081,10 @@
   .gallery-empty { font-size: 12px; color: var(--ink-muted); padding: 2px 8px 6px; line-height: 1.5; }
   .create-panel-body { overflow-y: auto; }
   .save-btn { width: 100%; }
+  .dxf-btn { width: 100%; }
+  .gallery-foot { padding: 0 12px 14px; flex-shrink: 0; }
+  .gallery-foot[hidden] { display: none; }
+  html.design #importFormBtn, html.design .stage-actions:empty { display: none; }
   .section-bar { bottom: 78px; }
   .section-bar[hidden] { display: none; }
   .sec-legend { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #5f5a66; white-space: nowrap; margin-left: 4px; }
@@ -1337,6 +1341,9 @@
     html.design .storey-opts { flex: 1; flex-wrap: nowrap; } html.design .storey-opts .tool-pill { flex: 1; justify-content: center; padding: 0 6px; }
     html.design #tileBtn { order: 3; grid-column: span 4; }
     html.design #saveFormBtn { order: 3; grid-column: span 2; }
+    html.design #dxfBtn { order: 3; grid-column: span 2; } html.design .create-panel-body > #dxfBtn:disabled { display: none; }
+    html.design #tileBtn.done { grid-column: span 2; height: 44px; padding: 0 4px; font-size: 13px; }
+    html.design .panel-head-actions .dxf-btn { width: auto; padding: 0 14px; }
     html.design #createStatus { order: 4; }
     html.design #removeBox { order: 5; }
     html.design .cp-name { order: 6; }
@@ -1384,7 +1391,8 @@
     html.design .gallery-item { padding: 6px; gap: 8px; min-width: 0; } html.design .gallery-thumb { width: 44px; height: 44px; flex: none; }
     html.design .create-panel-body.visible { padding: 8px; gap: 8px; }
     html.design .create-panel-body > * { order: 5; flex-shrink: 0; }
-    html.design .cp-blocks { order: 1; } html.design .cp-blocks .field-label { display: none; } html.design .storey-box { order: 2; } html.design #tileBtn { order: 3; } html.design #createStatus { order: 4; } html.design #saveFormBtn { order: 4; }
+    html.design .cp-blocks { order: 1; } html.design .cp-blocks .field-label { display: none; } html.design .storey-box { order: 2; } html.design #tileBtn { order: 3; } html.design #createStatus { order: 4; } html.design #saveFormBtn, html.design #dxfBtn { order: 4; }
+    html.design .gallery-foot { padding: 6px 8px 8px; }
     html.design .block-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
     html.design:not(.touch) .block-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     html.design .storey-box .field-label { display: none; }
@@ -1791,6 +1799,6 @@
 <script src="engine.js?v=1993b272f4"></script>
 <script src="order.js?v=cbf9dc50d5"></script>
 <script src="dyn.js?v=e6f420ad68"></script>
-<script src="app.js?v=a172a49ead"></script>
+<script src="app.js?v=fff46370c4"></script>
 </body>
 </html>

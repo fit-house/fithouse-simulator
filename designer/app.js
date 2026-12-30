@@ -1745,7 +1745,7 @@
         stageActions.appendChild(delBtn(() => Store.remove(f)));
       }
     }
-    if (state.mode === 'gallery' || custom.tiled) {
+    if (!DESIGN && (state.mode === 'gallery' || custom.tiled)) {      // F.I.T: one 「DXF出力」 in the side panel (dxfBtn)
       stageActions.appendChild(actionBtn('JSON', exportJSON, null, T('JSON形式で保存', 'Export as JSON')));
       stageActions.appendChild(actionBtn('DXF', exportDXF, null, T('DXF形式で書き出す（実寸・mm、パネル1枚ずつ独立、木の色）', 'Export as DXF (full size in mm, every panel a separate object, wood colour)')));
     }
@@ -1765,6 +1765,7 @@
   }
   stageNameInput.addEventListener('keydown', e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') { hideRename(); updateUI(); } });
   stageNameInput.addEventListener('blur', commitRename);
+  if (DESIGN) { importFormBtn.remove(); importFileInput.remove(); }      // F.I.T reads no files
   importFormBtn.addEventListener('click', () => { importFileInput.value = ''; importFileInput.click(); });
   importFileInput.addEventListener('change', async () => {
     const file = importFileInput.files && importFileInput.files[0];
@@ -2810,9 +2811,23 @@
     if (COMPACT.matches || document.documentElement.classList.contains('stage-only')) tools.append($('sectionToggleBtn'), $('resetViewBtn'));
     else { top.insertBefore($('sectionToggleBtn'), $('langBtn')); top.appendChild($('resetViewBtn')); }
     if (DOCK.matches) (state.mode === 'create' ? $('createPanelBody') : dock).appendChild(stageActions); else document.querySelector('.stage-left').insertBefore(stageActions, cutBox);
+    placeDxf();
     if (camera) resizeViewport();
   }
+  // F.I.T: 「DXF出力」 stands in the side panel — below Save while building, at the foot of the gallery (in its heading where the panel is a dock)
+  const dxfBtn = DESIGN ? document.createElement('button') : null, dxfFoot = DESIGN ? document.createElement('div') : null;
+  function placeDxf() {
+    if (!dxfBtn) return;
+    const build = state.mode === 'create', to = build ? $('createPanelBody') : DOCK.matches ? document.querySelector('.workbench > .panel .panel-head-actions') : dxfFoot;
+    if (dxfBtn.parentElement !== to) { if (build) saveFormBtn.after(dxfBtn); else to.prepend(dxfBtn); }
+    dxfFoot.hidden = to !== dxfFoot;
+    dxfBtn.disabled = build ? !custom.tiled : !(current && current.parts && current.parts.length);
+    dxfBtn.textContent = T('DXF出力', 'Export DXF');
+    dxfBtn.title = build && !custom.tiled ? T('先にパネルを割り付けてください', 'Lay out the panels first') : T('DXF形式で書き出す（実寸・mm、パネル1枚ずつ独立、木の色）', 'Export as DXF (full size in mm, every panel a separate object, wood colour)');
+  }
   if (DESIGN) {
+    dxfBtn.id = 'dxfBtn'; dxfBtn.className = 'ghost-btn dxf-btn'; dxfBtn.addEventListener('click', exportDXF);
+    dxfFoot.className = 'gallery-foot'; document.querySelector('.workbench > .panel').appendChild(dxfFoot);
     const tools = document.createElement('div'); tools.id = 'stageTools'; tools.className = 'stage-tools'; $('historyBtns').after(tools);
     const rb = $('resetBlocksBtn'); rb.className = 'tool-pill reset-pill'; $('historyBtns').appendChild(rb);      // beside undo and redo, in full screen as well
     const rc = document.createElement('button'); rc.id = 'removeChip'; rc.className = 'block-chip remove-chip'; rc.setAttribute('aria-pressed', 'false');
@@ -2820,6 +2835,7 @@
     COMPACT.addEventListener('change', placeNodes); DOCK.addEventListener('change', placeNodes); placeNodes();
   }
   function updateDesignUI() {
+    placeDxf();
     $('removeChip').textContent = T('取る', 'Remove');
     { const s = $('slabDir'), l = s.querySelectorAll('.build-label'); l[0].textContent = T('板の向き', 'Slab direction'); l[1].textContent = T('（Rキーでも切替）', '(or press R)'); s.setAttribute('aria-label', l[0].textContent);
       [T('水平', 'Flat'), T('縦（X）', 'Upright X'), T('縦（Y）', 'Upright Y')].forEach((t, i) => { s.querySelectorAll('[data-slabdir]')[i].textContent = t; }); }

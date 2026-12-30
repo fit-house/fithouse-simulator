@@ -2190,7 +2190,8 @@
     ghostMesh.clear();
   }
   function updateGhost(e) {
-    if (state.mode !== 'create' || custom.tiled) { if (ghostMesh) ghostMesh.visible = false; return; }
+    if (mv) return;                                                      // the module being moved is drawn by drawMoving
+    if (state.mode !== 'create' || custom.tiled) { canvas.classList.remove('can-grab'); if (ghostMesh) ghostMesh.visible = false; return; }
     const pk = pickBlock(e);
     if (!ghostMesh) { ghostMesh = new THREE.Group(); assemblyGroup.add(ghostMesh); }
     clearGhost(); if (state.hand) canvas.classList.toggle('can-grab', !!(pk && pk.remove)); if (!pk) return;
@@ -2289,6 +2290,16 @@
     if (!hold || mv || dragMoved || multiTouch || e.pointerId !== hold.at.pid || e.timeStamp - hold.t < HOLD_MS) return;
     clearTimeout(holdTimer); const at = hold.at; hold = null; startMove(at);
   }
+  // No block chosen (state.hand): a trackpad cannot always press and keep still. With three-finger drag the button goes down only once the
+  // fingers are already moving, and with tap to click it is up again at once. So a drag that starts on a block moves it without waiting, and
+  // a click (tap) lifts it: it then follows the pointer with no button down (mv.carry) until the next click puts it down.
+  const quickMove = e => state.hand && !custom.tiled && e.pointerType !== 'touch';
+  function carryMove() { mv.carry = true; mv.pid = null; showMoveHint(true); }
+  function regrab() {                                                    // the view has changed under a module being moved: back under the pointer
+    const m = mv; m.stale = false; assemblyGroup.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const w = moduleFoot(m.target.lo, custom.bodies[m.target.bi].off).applyMatrix4(assemblyGroup.matrixWorld), g = w.clone().add(m.grab).project(camera), r = canvas.getBoundingClientRect(); w.project(camera);
+    m.dx = (w.x - g.x) / 2 * r.width; m.dy = (g.y - w.y) / 2 * r.height; m.moved = true;
+  }
   function startMove(at) {
     if (!blockGroup) return;
     const vis = blockGroup.visible; blockGroup.visible = true;           // after the layout the blocks are still there, hidden
@@ -2305,7 +2316,8 @@
     b.cubes = new Set([...b.cubes].filter(k => !inMod.has(k))); custom.active = bi;
     renderBlocks(); assemblyGroup.updateMatrixWorld(true);
     // the point the module stands on follows the finger, so the module stays under it
-    const f = moduleFoot(lo, b.off).applyMatrix4(assemblyGroup.matrixWorld).project(camera), r = canvas.getBoundingClientRect();
+    const w = moduleFoot(lo, b.off).applyMatrix4(assemblyGroup.matrixWorld), f = w.clone().project(camera), r = canvas.getBoundingClientRect();
+    mv.grab = new THREE.Vector3((at.x - r.left) / r.width * 2 - 1, 1 - (at.y - r.top) / r.height * 2, f.z).unproject(camera).sub(w);
     mv.dx = r.left + (f.x + 1) / 2 * r.width - at.x; mv.dy = r.top + (1 - f.y) / 2 * r.height - at.y;
     if (navigator.vibrate) { try { navigator.vibrate(18); } catch (e) { /* not allowed */ } }
     canvas.classList.add('moving'); showMoveHint(true); drawMoving();
@@ -2316,6 +2328,7 @@
   }
   const movedCells = (lo, m) => m.rel.map(c => c.map((v, k) => v + lo[k]));
   function moveTo(x, y) {
+    if (mv.stale) regrab();
     if (!mv.moved && Math.hypot(x - mv.at.x, y - mv.at.y) < 8) return;
     mv.moved = true;
     const t = moveTarget(x + mv.dx, y + mv.dy); if (!t || (t.bi === mv.target.bi && k3(t.lo) === k3(mv.target.lo))) return;
@@ -2378,7 +2391,7 @@
   }
   function showMoveHint(on) {
     let h = $('moveHint'); if (!h) { h = document.createElement('div'); h.id = 'moveHint'; h.className = 'build-step-info move-hint'; h.setAttribute('role', 'status'); stageWrap.appendChild(h); }
-    h.hidden = !on; if (on) h.textContent = TOUCH ? T('動かして、置きたい所で指を離す', 'Drag, then lift your finger to put it down') : T('動かして、置きたい所でボタンを離す（Escで取り消し）', 'Drag, then release to put it down (Esc cancels)');
+    h.hidden = !on; if (on) h.textContent = TOUCH ? T('動かして、置きたい所で指を離す', 'Drag, then lift your finger to put it down') : mv && mv.carry ? T('動かして、置きたい所でクリック（Escで取り消し）', 'Move, then click to put it down (Esc cancels)') : T('動かして、置きたい所でボタンを離す（Escで取り消し）', 'Drag, then release to put it down (Esc cancels)');
   }
 
   const reason = k => (T(REASONS, REASONS_EN)[k] || k);
@@ -2721,6 +2734,9 @@
   for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, () => { if (!touchPts.size) lockDock(false); });
   canvas.addEventListener('pointerdown', e => {
     glide = null; if (!isDragging && !touchPts.size) lockDock(true);
+    if (mv && mv.carry && e.button === 0) {                              // puts the module down when the button comes up again
+      e.preventDefault(); mv.carry = false; mv.pid = e.pointerId; isDragging = true; dragMoved = true; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } moveTo(e.clientX, e.clientY); return;
+    }
     if (e.pointerType === 'touch') {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2) { clearTimeout(holdTimer); hold = null; if (mv) endMove(false); pinch = pinchState(); multiTouch = true; isDragging = false; if (ghostMesh) ghostMesh.visible = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } return; }
@@ -2728,7 +2744,7 @@
     dragBtn = e.button; dragMoved = false; zooming = !e.shiftKey && (e.button === 1 || (e.button === 2 && (e.ctrlKey || e.metaKey))); panning = !zooming && e.shiftKey; if (e.button === 1) e.preventDefault(); isDragging = true; lastPointer = { x: e.clientX, y: e.clientY }; pointerDownPos = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ } armHold(e); });
   canvas.addEventListener('pointermove', e => {
     lastHoverEv = e; if (isDragging) lateHold(e);
-    if (mv) { if (touchPts.has(e.pointerId)) touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (e.pointerId === mv.pid) moveTo(e.clientX, e.clientY); return; }
+    if (mv) { if (touchPts.has(e.pointerId)) touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (e.pointerId === mv.pid || (mv.carry && !isDragging)) moveTo(e.clientX, e.clientY); if (!mv.carry || !isDragging) return; }
     if (touchPts.has(e.pointerId)) {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPts.size >= 2 && pinch) {
@@ -2740,24 +2756,33 @@
     }
     if (!isDragging) { if (e.pointerType !== 'touch') updateGhost(e); return; }
     const tol = tapTol(e);
-    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) >= tol) { dragMoved = true; clearTimeout(holdTimer); hold = null; }
+    if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) >= tol) {
+      if (hold && !mv && quickMove(e)) { clearTimeout(holdTimer); const at = hold.at; hold = null; startMove(at); if (mv) { dragMoved = true; moveTo(e.clientX, e.clientY); return; } }
+      dragMoved = true; clearTimeout(holdTimer); hold = null;
+    }
     else if (DESIGN && !dragMoved) return;                      // a finger is never quite still: the view stays put until it really moves
     const dx = e.clientX - lastPointer.x, dy = e.clientY - lastPointer.y; lastPointer = { x: e.clientX, y: e.clientY };
     if (zooming) zoomAt(Math.exp(dy * 0.005), pointerDownPos.x, pointerDownPos.y);
     else if (panning || e.shiftKey) panBy(dx, dy);
     else { orbit.theta -= dx * 0.008; orbit.phi = Math.max(0.08, Math.min(Math.PI - 0.08, orbit.phi - dy * 0.008)); }   // past the horizon: from below the ground, looking up
-    if (ghostMesh) ghostMesh.visible = false;
+    if (mv) mv.stale = true; else if (ghostMesh) ghostMesh.visible = false;
   });
   canvas.addEventListener('pointerup', e => {
     if (isDragging) lateHold(e); clearTimeout(holdTimer); hold = null;
     if (mv && e.pointerId === mv.pid) {
       const r = canvas.getBoundingClientRect(), inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      touchPts.delete(e.pointerId); isDragging = false; panning = false; zooming = false; endMove(inside); return;
+      touchPts.delete(e.pointerId); isDragging = false; panning = false; zooming = false;
+      if (!mv.moved && !mv.tiled && !mv.carried && quickMove(e)) { mv.carried = true; carryMove(); return; }      // held and let go on the spot: it stays in the hand
+      endMove(inside); updateGhost(e); return;
     }
     if (touchPts.delete(e.pointerId) && multiTouch) { if (touchPts.size < 2) pinch = null; if (!touchPts.size) multiTouch = false; isDragging = false; panning = false; return; }
     isDragging = false; const wasPan = panning; panning = false;
     const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     zooming = false;
+    if (mv) { if (e.button === 2 && moved < 6 && !dragMoved) { endMove(false); updateGhost(e); } return; }      // carrying: a right drag has turned the view, a right click cancels
+    if (state.mode === 'create' && moved < tapTol(e) && !dragMoved && e.button === 0 && !wasPan && !e.altKey && !touchRemove && !custom.removeMode && quickMove(e)) {
+      startMove(pointerDownPos); if (mv) { mv.carried = true; carryMove(); moveTo(e.clientX, e.clientY); return; }
+    }
     if (state.mode === 'create' && moved < tapTol(e) && !dragMoved && e.button === 0 && !wasPan) {
       const wasMoving = !!(A && A.posed) || !!Q.job;                 // the panels on screen are displaced: this click only stops the playback
       stopShake();
@@ -2768,25 +2793,28 @@
     }
   });
   canvas.addEventListener('pointercancel', e => { clearTimeout(holdTimer); hold = null; if (mv && e.pointerId === mv.pid) endMove(false); touchPts.delete(e.pointerId); if (!touchPts.size) { multiTouch = false; pinch = null; } isDragging = false; panning = false; zooming = false; if (ghostMesh) ghostMesh.visible = false; });
-  canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh) ghostMesh.visible = false; });
+  canvas.addEventListener('pointerleave', () => { lastHoverEv = null; if (ghostMesh && !mv) ghostMesh.visible = false; });
+  // a module in the hand goes back before anything else is pressed: a button, a menu, a shortcut
+  window.addEventListener('pointerdown', e => { if (mv && mv.carry && e.target !== canvas) endMove(false); }, true);
+  window.addEventListener('keydown', e => { if (mv && mv.carry && !/^(Escape|Shift|Control|Alt|Meta)$/.test(e.key)) { endMove(false); if (e.metaKey || e.ctrlKey) { e.preventDefault(); e.stopPropagation(); } } }, true);
   canvas.addEventListener('contextmenu', e => e.preventDefault());   // the right button orbits; a right click is handled on pointerup
   // Wheel: turning a wheel always zooms about the cursor (a smooth-scrolling mouse looks like a trackpad, so the kind is not guessed).
   // Trackpad: pinch (sent as Ctrl+wheel) zooms, a mostly sideways two-finger swipe orbits, Shift + two-finger swipe pans.
   let wheelMode = null, wheelUntil = 0, gestureScale = null;
   if (!navigator.maxTouchPoints) {   // Safari on a Mac sends a trackpad pinch as gesture events, not Ctrl+wheel; without this the whole page zooms
     canvas.addEventListener('gesturestart', e => { e.preventDefault(); gestureScale = 1; }, { passive: false });
-    canvas.addEventListener('gesturechange', e => { e.preventDefault(); if (gestureScale == null) gestureScale = 1; if (e.scale > 0) { zoomAt(gestureScale / e.scale, e.clientX, e.clientY); gestureScale = e.scale; } }, { passive: false });
+    canvas.addEventListener('gesturechange', e => { e.preventDefault(); if (gestureScale == null) gestureScale = 1; if (mv) mv.stale = true; if (e.scale > 0) { zoomAt(gestureScale / e.scale, e.clientX, e.clientY); gestureScale = e.scale; } }, { passive: false });
     canvas.addEventListener('gestureend', e => { e.preventDefault(); gestureScale = null; }, { passive: false });
   }
   canvas.addEventListener('wheel', e => {
-    e.preventDefault(); glide = null;
+    e.preventDefault(); glide = null; if (mv) mv.stale = true;
     let dx = e.deltaX, dy = e.deltaY; if (e.deltaMode === 1) { dx *= 32; dy *= 32; } else if (e.deltaMode === 2) { dx *= 400; dy *= 400; }
     if (e.ctrlKey) { if (gestureScale == null) zoomAt(Math.exp(Math.max(-60, Math.min(60, dy)) * 0.01), e.clientX, e.clientY); return; }   // trackpad pinch (Chrome, Firefox, Edge)
     const now = performance.now();
     if (now > wheelUntil || !wheelMode) wheelMode = e.shiftKey ? 'pan' : Math.abs(dx) > Math.abs(dy) ? 'orbit' : 'zoom';   // one gesture keeps its kind
     wheelUntil = now + 200;
-    if (wheelMode === 'pan') { panBy(-dx, -dy); if (ghostMesh) ghostMesh.visible = false; return; }
-    if (wheelMode === 'orbit') { orbit.theta += dx * 0.004; if (ghostMesh) ghostMesh.visible = false; return; }
+    if (wheelMode === 'pan') { panBy(-dx, -dy); if (ghostMesh && !mv) ghostMesh.visible = false; return; }
+    if (wheelMode === 'orbit') { orbit.theta += dx * 0.004; if (ghostMesh && !mv) ghostMesh.visible = false; return; }
     zoomAt(Math.exp(Math.max(-400, Math.min(400, dy)) * 0.001), e.clientX, e.clientY);
   }, { passive: false });
   new ResizeObserver(() => resizeViewport()).observe(stageWrap);
@@ -2838,7 +2866,7 @@
   function updateDesignUI() {
     placeDxf();
     if (state.hand && !custom.bodies.some(b => b.cubes.size) && !mv) { setBrush(state.brush); return; }      // nothing left to move: back to placing
-    if (!TOUCH) document.querySelectorAll('.block-chip[data-brush]').forEach(c => { c.title = c.classList.contains('active') ? T('もう一度押すと選択を外し、長押しで動かすだけにします', 'Press again to let go of it: then blocks are only moved, by press and hold') : ''; });
+    if (!TOUCH) document.querySelectorAll('.block-chip[data-brush]').forEach(c => { c.title = c.classList.contains('active') ? T('もう一度押すと選択を外し、置いたブロックを動かすだけにします', 'Press again to let go of it: then blocks are only moved') : ''; });
     $('removeChip').textContent = T('取る', 'Remove');
     { const s = $('slabDir'), l = s.querySelectorAll('.build-label'); l[0].textContent = T('板の向き', 'Slab direction'); l[1].textContent = T('（Rキーでも切替）', '(or press R)'); s.setAttribute('aria-label', l[0].textContent);
       [T('水平', 'Flat'), T('縦（X）', 'Upright X'), T('縦（Y）', 'Upright Y')].forEach((t, i) => { s.querySelectorAll('[data-slabdir]')[i].textContent = t; }); }
@@ -2846,7 +2874,7 @@
     const build = state.mode === 'create' && !custom.tiled;
     stageHint.textContent = TOUCH
       ? (build ? T('タップで置く · 長押しで移動 · 指1本で回転 · 指2本で拡大', 'Tap to place · hold to move · 1 finger orbits · 2 fingers zoom') : T('指1本で回転 · 指2本で拡大と移動', '1 finger orbits · 2 fingers zoom and pan'))
-      : (build && state.hand ? T('長押しで自由に移動 · 右クリックで取る · 右ドラッグで回転 · ブロックを選ぶと置けます', 'Hold to move freely · right-click to remove · right-drag to orbit · choose a block to place') : build ? T('クリックで置く · 長押しで移動 · 右クリックで取る · 右ドラッグで回転 · ホイールで拡大', 'Click to place · hold to move · right-click to remove · right-drag to orbit · wheel to zoom') : T('右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom'));
+      : (build && state.hand ? T('ドラッグで自由に移動（クリックで持ち上げ、再クリックで置く） · 右クリックで取る · 右ドラッグで回転', 'Drag a block to move it (or click to lift, click again to put down) · right-click to remove · right-drag to orbit') : build ? T('クリックで置く · 長押しで移動 · 右クリックで取る · 右ドラッグで回転 · ホイールで拡大', 'Click to place · hold to move · right-click to remove · right-drag to orbit · wheel to zoom') : T('右ドラッグで回転 · Shift＋右ドラッグで移動 · ホイールで拡大', 'Right-drag to orbit · Shift+right-drag to pan · wheel to zoom'));
   }
   function updatePhoneUI() {
     document.documentElement.classList.toggle('mode-create', state.mode === 'create');
@@ -2952,7 +2980,7 @@
   }
   const BRUSH_KEYS = DESIGN ? { '1': '3', '2': 'slab', '3': 'bar' } : { '1': '3', '2': 'slab', '3': 'bar', '4': '1' };      // F.I.T has no single-cell block
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && mv) { endMove(false); return; }
+    if (e.key === 'Escape' && mv) { endMove(false); isDragging = false; dragMoved = true; return; }
     if (e.key === 'Alt') { altHeld = true; if (lastHoverEv) updateGhost(lastHoverEv); }
     if (state.mode !== 'create') return;
     const t = document.activeElement; if (t && (/INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable)) return;
@@ -3219,7 +3247,7 @@
   const DESIGN_HELP = {
     create: () => T(`<h3>つくるの使い方</h3><ul>
       <li><b>置く：</b>ブロックの種類を選び、地面かブロックの面を${TOUCH ? 'タップ' : 'クリック'}します。</li>
-      <li><b>動かす：</b>置いたモジュールを長押しすると持ち上がります。そのまま動かして、置きたい所で${TOUCH ? '指' : 'ボタン'}を離します。ほかのモジュールの上にも横にも置けます。1回で置いたかたまりが1つのモジュールです。${TOUCH ? '動かしている途中で2本目の指を触れると取り消せます。' : 'Escキーで取り消せます。<br>選んでいるブロックのボタンをもう一度押すと選択が外れ、クリックしても新しいブロックは置かれず、長押しで動かすだけになります。ブロックのボタンを押すと、置く操作に戻ります。'}</li>
+      <li><b>動かす：</b>置いたモジュールを長押しすると持ち上がります。そのまま動かして、置きたい所で${TOUCH ? '指' : 'ボタン'}を離します。ほかのモジュールの上にも横にも置けます。1回で置いたかたまりが1つのモジュールです。${TOUCH ? '動かしている途中で2本目の指を触れると取り消せます。' : 'Escキーで取り消せます。<br>選んでいるブロックのボタンをもう一度押すと選択が外れ、置いたブロックを動かすだけになります。ブロックの上からそのままドラッグすると動きます（長押しは要りません）。クリックで持ち上げ、動かして、もう一度クリックで置くこともできます。トラックパッドの「タップでクリック」や「3本指のドラッグ」でも使えます。ブロックのボタンを押すと、置く操作に戻ります。'}</li>
       <li><b>取る：</b>${TOUCH ? '「取る」を押してから、取りたい所をタップします。もう一度「取る」かブロックの種類を押すと、置く操作に戻ります。' : '取りたい所を右クリックします（Alt＋クリックでも同じです）。'}</li>
       <li><b>リセット：</b>ブロックをすべて消して、何もない地面からやり直します。「戻る」で元に戻せます。保存した形は消えません。</li>
       <li><b>見る：</b>${TOUCH ? '1本指でなぞると回転、2本指で拡大・縮小と移動です。' : '右ドラッグで回転、Shift＋右ドラッグで移動、ホイールで拡大・縮小です。トラックパッドは、2本指で上下になぞるかピンチで拡大・縮小、左右になぞると回転します。'}</li>
@@ -3228,7 +3256,7 @@
       <li>青くなったら「パネルを割り付ける」で、パネルの並べ方を表示します。パネルが重なる所は、垂直の面で切り分け、2枚とも削ります。3Dの上の「新しいパネル」に、必要な型の図面と寸法が出ます。</li>
       <li>「DXF」で、表示中の形を実寸（mm）で書き出せます。</li><li><b>3Dだけ表示：</b>3D画面の隅の「全画面表示」を押すと、3Dのほかは「戻る」「進む」「リセット」「視点リセット」だけになります。置く・動かす・回す操作は同じです。もう一度押すと元の画面に戻ります。</li><li><b>地面：</b>細い線が1マス、色の切り替わりが3マスです。赤い線がX方向、緑の線がY方向です。</li></ul>`, `<h3>How to use Build</h3><ul>
       <li><b>Place:</b> choose a block, then ${TOUCH ? 'tap' : 'click'} the ground or the face of a block.</li>
-      <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.<br>Press the button of the chosen block again to let go of it: a click then places nothing, and blocks are only moved by press and hold. Press a block button to place again.'}</li>
+      <li><b>Move:</b> press and hold a module to lift it, drag it, and ${TOUCH ? 'lift your finger' : 'release'} where you want it: on top of other modules or beside them. What you put down in one go is one module. ${TOUCH ? 'Touch with a second finger to cancel.' : 'Esc cancels.<br>Press the button of the chosen block again to let go of it: blocks are then only moved. Drag a block straight away, no need to hold first, or click to lift it, move, and click again to put it down. This also works with tap to click and three-finger drag on a trackpad. Press a block button to place again.'}</li>
       <li><b>Remove:</b> ${TOUCH ? 'press “Remove”, then tap. Press “Remove” again, or a block, to go back to placing.' : 'right-click (or Alt+click).'}</li>
       <li><b>Reset:</b> clears all blocks so you can start again. Undo brings them back, and saved forms stay.</li>
       <li><b>Look around:</b> ${TOUCH ? 'one finger orbits, two fingers zoom and pan.' : 'right-drag orbits, Shift+right-drag pans, the wheel zooms. On a trackpad, pinch or swipe up/down with two fingers to zoom, sideways to orbit.'}</li>
